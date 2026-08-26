@@ -1,0 +1,30 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Reel,Montserrat ExtraBold,91,&H00FFFFFF,&H000AD6FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,6,2,2,100,100,470,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.15,0:00:00.78,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}EVERYTHING{\1c&H00FFFFFF} YOU
+Dialogue: 0,0:00:00.78,0:00:00.92,Reel,,0,0,0,,EVERYTHING {\1c&H000AD6FF}YOU{\1c&H00FFFFFF}
+Dialogue: 0,0:00:00.92,0:00:01.20,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}SEE{\1c&H00FFFFFF} HERE WAS
+Dialogue: 0,0:00:01.20,0:00:01.60,Reel,,0,0,0,,SEE {\1c&H000AD6FF}HERE{\1c&H00FFFFFF} WAS
+Dialogue: 0,0:00:01.60,0:00:01.80,Reel,,0,0,0,,SEE HERE {\1c&H000AD6FF}WAS{\1c&H00FFFFFF}
+Dialogue: 0,0:00:01.80,0:00:02.45,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}GENERATED{\1c&H00FFFFFF} AND
+Dialogue: 0,0:00:02.45,0:00:02.62,Reel,,0,0,0,,GENERATED {\1c&H000AD6FF}AND{\1c&H00FFFFFF}
+Dialogue: 0,0:00:02.62,0:00:03.25,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}CAPTIONED{\1c&H00FFFFFF}
+Dialogue: 0,0:00:03.25,0:00:04.55,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}AUTOMATICALLY.{\1c&H00FFFFFF}
+Dialogue: 0,0:00:04.55,0:00:04.85,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}ONE{\1c&H00FFFFFF} PROMPT IN,
+Dialogue: 0,0:00:04.85,0:00:05.30,Reel,,0,0,0,,ONE {\1c&H000AD6FF}PROMPT{\1c&H00FFFFFF} IN,
+Dialogue: 0,0:00:05.30,0:00:05.90,Reel,,0,0,0,,ONE PROMPT {\1c&H000AD6FF}IN,{\1c&H00FFFFFF}
+Dialogue: 0,0:00:05.90,0:00:06.00,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}A{\1c&H00FFFFFF} FINISHED REEL
+Dialogue: 0,0:00:06.00,0:00:06.55,Reel,,0,0,0,,A {\1c&H000AD6FF}FINISHED{\1c&H00FFFFFF} REEL
+Dialogue: 0,0:00:06.55,0:00:06.90,Reel,,0,0,0,,A FINISHED {\1c&H000AD6FF}REEL{\1c&H00FFFFFF}
+Dialogue: 0,0:00:06.90,0:00:07.42,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}OUT.{\1c&H00FFFFFF}

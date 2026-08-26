@@ -1,0 +1,337 @@
+{
+  "id": "ReelCaptions001A",
+  "name": "Reel Captions",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reel-captions",
+        "responseMode": "onReceived",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -580,
+        300
+      ],
+      "webhookId": "9c1f7a52-6e4b-4a3e-9f2d-8b7c6d5e4f30",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "captionsTok0001A",
+          "name": "captions-api token"
+        }
+      },
+      "notes": "captions-api POSTs here the moment a clip finishes uploading.\nResponds immediately — the render takes far longer than the\nsidecar's 20s webhook timeout.\n\nHeader auth is not optional: this path is public on the\ninternet, and everything downstream acts on what it receives."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7f3a1c60-2d4b-4e88-9a15-0c6be2d71f42",
+              "leftValue": "={{ ($json.body.words ?? []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "77777777-7777-4777-8777-777777777777",
+      "name": "Re-render?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -380,
+        300
+      ],
+      "notes": "The caption editor sends the corrected words in the webhook\nbody. When they are there, transcription is skipped entirely —\nno audio is fetched and no OpenAI call is made, so fixing a\nmisheard word is free and takes only the render.\n\ntrue  → Build Captions (words supplied)\nfalse → Fetch Audio (a clip that has never been captioned)"
+    },
+    {
+      "parameters": {
+        "url": "=http://captions-api:8080/api/jobs/{{ $json.body.job_id }}/audio",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "Fetch Audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -160,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "captionsTok0001A",
+          "name": "captions-api token"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "notes": "16 kHz mono mp3 already extracted by the sidecar — about 80 KB\nfor a 10s clip. The video itself never enters n8n."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "parameterType": "formData",
+              "name": "model",
+              "value": "whisper-1"
+            },
+            {
+              "parameterType": "formData",
+              "name": "response_format",
+              "value": "verbose_json"
+            },
+            {
+              "parameterType": "formData",
+              "name": "timestamp_granularities[]",
+              "value": "word"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "Transcribe",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        60,
+        300
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "openAiCred00001",
+          "name": "OpenAI account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 4000,
+      "notes": "whisper-1 is the model that returns a per-word array with\nstart/end times — gpt-4o-transcribe does not, and without word\ntimings there is no karaoke highlight.\nLanguage is auto-detected. ~$0.001 per 10s clip."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================================\n// Build ASS subtitles — this is the body of the \"Build Captions\" Code node.\n//\n// Edit the STYLE block below and re-import (or just paste into the node in the\n// n8n editor) to change how captions look. Nothing else needs rebuilding: the\n// captions-api container only shells out to ffmpeg, it has no opinion on style.\n//\n// Every measurement is a fraction of the real video dimensions, and the ASS\n// header declares PlayResX/PlayResY as those same dimensions — so one set of\n// numbers renders identically on a 1080x1920 reel and a 720x1280 one.\n// ============================================================================\n\nconst STYLE = {\n  fontFamily: 'Montserrat ExtraBold',  // verified against fc-list in the image\n\n  // --- geometry, as fractions of the frame ---------------------------------\n  fontSizePct:   0.084,   // 91px at 1080 wide\n  marginVPct:    0.245,   // 470px up from the bottom at 1920 tall — the 3/4\n                          // mark, which also clears the ~380px of Instagram and\n                          // TikTok UI (handle, caption, music ticker, buttons)\n  sideMarginPct: 0.093,   // 100px each side at 1080, so nothing kisses the edge\n  outlinePct:    0.0056,  // 6px at 1080\n  shadowPct:     0.0019,  // 2px at 1080\n\n  // --- colour (ASS is &HAABBGGRR — alpha first, then BLUE GREEN RED) --------\n  primary:      '&H00FFFFFF',  // white\n  highlight:    '&H000AD6FF',  // amber #FFD60A — the word being spoken\n  outlineColor: '&H00000000',  // black\n\n  // --- rhythm ---------------------------------------------------------------\n  uppercase:   true,\n  maxWords:    3,     // words on screen at once\n  maxChars:    16,    // ...unless they are long ones\n  pauseBreak:  0.35,  // silence longer than this forces a new group\n  bridgeGap:   0.60,  // gaps shorter than this are held rather than blanked,\n                      // so captions do not flicker between phrases\n  minGroupDur: 0.35,  // nothing flashes by faster than this\n  tailPad:     0.12,  // hold a group slightly past its last word\n  popMs:       90,    // scale-in when a new group appears\n};\n\n// ---------------------------------------------------------------- formatting\n\nfunction ts(seconds) {\n  // ASS wants H:MM:SS.cc — centiseconds, single-digit hour, no padding on it.\n  let cs = Math.max(0, Math.round(seconds * 100));\n  const h = Math.floor(cs / 360000); cs -= h * 360000;\n  const m = Math.floor(cs / 6000);   cs -= m * 6000;\n  const s = Math.floor(cs / 100);    cs -= s * 100;\n  const p2 = (n) => String(n).padStart(2, '0');\n  return `${h}:${p2(m)}:${p2(s)}.${p2(cs)}`;\n}\n\nfunction escapeAss(text) {\n  // Braces open override blocks and backslashes start tags, so literal ones in\n  // the transcript have to be neutralised before they reach libass.\n  return String(text)\n    .replace(/\\\\/g, '\\\\\\\\')\n    .replace(/\\{/g, '\\\\{')\n    .replace(/\\}/g, '\\\\}')\n    .replace(/\\r?\\n/g, ' ')\n    .trim();\n}\n\n// ------------------------------------------------------------ word extraction\n\nfunction normalizeWords(words) {\n  const out = [];\n  for (const w of words || []) {\n    const text = String(w.word ?? w.text ?? '').trim();\n    if (!text) continue;\n    const start = Number(w.start);\n    const end = Number(w.end);\n    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;\n    out.push({ text, start: Math.max(0, start), end: Math.max(end, start + 0.05) });\n  }\n  return out.sort((a, b) => a.start - b.start);\n}\n\nfunction wordsFromSegments(segments) {\n  // Fallback when the API returns no word array. Spread each segment's duration\n  // across its words by character length — an approximation, but it keeps the\n  // 2-3 word rhythm instead of dumping whole sentences on screen.\n  const out = [];\n  for (const seg of segments || []) {\n    const start = Number(seg.start);\n    const end = Number(seg.end);\n    const parts = String(seg.text || '').trim().split(/\\s+/).filter(Boolean);\n    if (!parts.length || !Number.isFinite(start) || !Number.isFinite(end)) continue;\n\n    const total = parts.reduce((n, p) => n + p.length, 0) || 1;\n    const span = Math.max(0.1, end - start);\n    let cursor = start;\n    for (const part of parts) {\n      const dur = (part.length / total) * span;\n      out.push({ text: part, start: cursor, end: cursor + dur });\n      cursor += dur;\n    }\n  }\n  return out;\n}\n\n// -------------------------------------------------------------------- grouping\n\nfunction groupWords(words) {\n  const groups = [];\n  let current = [];\n\n  for (const word of words) {\n    if (current.length) {\n      const prev = current[current.length - 1];\n      const gap = word.start - prev.end;\n      const joined = current.map((w) => w.text).concat(word.text).join(' ');\n      const endsSentence = /[.!?…]$/.test(prev.text);\n\n      if (current.length >= STYLE.maxWords ||\n          joined.length > STYLE.maxChars ||\n          gap > STYLE.pauseBreak ||\n          endsSentence) {\n        groups.push(current);\n        current = [];\n      }\n    }\n    current.push(word);\n  }\n  if (current.length) groups.push(current);\n\n  return groups.map((words, i) => {\n    const next = groups[i + 1];\n    const last = words[words.length - 1];\n    const start = words[0].start;\n\n    let end = last.end + STYLE.tailPad;\n    if (next) {\n      const gapToNext = next[0].start - last.end;\n      // Hold through short gaps so the screen never blinks empty mid-sentence.\n      end = gapToNext <= STYLE.bridgeGap ? next[0].start : Math.min(end, next[0].start);\n    } else {\n      end = Math.max(end, start + STYLE.minGroupDur);\n    }\n    // Never overlap the next group — two stacked captions read as a bug.\n    end = Math.max(end, start + 0.12);\n    if (next) end = Math.min(end, Math.max(next[0].start, start + 0.12));\n\n    return { words, start, end };\n  });\n}\n\n// --------------------------------------------------------------- ASS emission\n\nfunction buildAss(words, width, height) {\n  const fontSize   = Math.round(width * STYLE.fontSizePct);\n  const marginV    = Math.round(height * STYLE.marginVPct);\n  const sideMargin = Math.round(width * STYLE.sideMarginPct);\n  const outline    = Math.max(1, Math.round(width * STYLE.outlinePct));\n  const shadow     = Math.max(0, Math.round(width * STYLE.shadowPct));\n\n  const header = [\n    '[Script Info]',\n    'ScriptType: v4.00+',\n    `PlayResX: ${width}`,\n    `PlayResY: ${height}`,\n    'WrapStyle: 0',\n    'ScaledBorderAndShadow: yes',\n    'YCbCr Matrix: TV.709',\n    '',\n    '[V4+ Styles]',\n    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, ' +\n      'BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, ' +\n      'BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',\n    // Bold is 0 on purpose: the face is already ExtraBold, and asking libass to\n    // embolden it again gives you a smeared synthetic weight.\n    `Style: Reel,${STYLE.fontFamily},${fontSize},${STYLE.primary},${STYLE.highlight},` +\n      `${STYLE.outlineColor},&H00000000,0,0,0,0,100,100,0,0,1,${outline},${shadow},2,` +\n      `${sideMargin},${sideMargin},${marginV},1`,\n    '',\n    '[Events]',\n    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',\n  ];\n\n  const events = [];\n  for (const group of groupWords(words)) {\n    const texts = group.words.map((w) =>\n      escapeAss(STYLE.uppercase ? w.text.toUpperCase() : w.text));\n\n    group.words.forEach((word, i) => {\n      // One Dialogue line per active word. ASS karaoke (\\k) fills text in\n      // permanently as it goes; we want only the current word lit, so each\n      // state gets its own line.\n      const from = i === 0 ? group.start : Math.max(word.start, group.start);\n      const nextWord = group.words[i + 1];\n      const to = nextWord ? Math.min(nextWord.start, group.end) : group.end;\n      if (to - from < 0.02) return;\n\n      const body = texts\n        .map((t, j) => (j === i\n          ? `{\\\\1c${STYLE.highlight}}${t}{\\\\1c${STYLE.primary}}`\n          : t))\n        .join(' ');\n\n      const pop = i === 0 && STYLE.popMs > 0\n        ? `{\\\\fscx88\\\\fscy88\\\\t(0,${STYLE.popMs},\\\\fscx100\\\\fscy100)}`\n        : '';\n\n      events.push(`Dialogue: 0,${ts(from)},${ts(to)},Reel,,0,0,0,,${pop}${body}`);\n    });\n  }\n\n  return { ass: header.concat(events).join('\\n') + '\\n', events: events.length };\n}\n\n// ------------------------------------------------------------------ n8n glue\n\nconst job = $('Webhook').first().json.body;\n\n// Two ways in, and they meet here on purpose.\n//\n//   first pass — the webhook body has no words, so the clip went through Fetch\n//                Audio and Transcribe, and $input is Whisper's response.\n//   re-render  — the sidecar posted hand-edited words in the webhook body, the\n//                \"Re-render?\" node routed straight here, and no audio was\n//                fetched and no OpenAI call was made.\n//\n// Both then run the same grouping and the same STYLE below, which is the whole\n// point: correcting a misheard word must not change how the captions look, and\n// editing STYLE must reach clips that have already been rendered once.\nconst rerender = Array.isArray(job.words) && job.words.length > 0;\nconst transcript = rerender ? job : $input.first().json;\n\nlet words = normalizeWords(transcript.words);\nif (!words.length) words = normalizeWords(wordsFromSegments(transcript.segments));\nif (!words.length) {\n  throw new Error(rerender\n    ? 'the edited transcript has no usable words left'\n    : 'Whisper returned no usable words — the clip may be silent or music-only');\n}\n\nconst width = Number(job.width) || 1080;\nconst height = Number(job.height) || 1920;\nconst { ass, events } = buildAss(words, width, height);\n\n// Only the job id travels onward. The nodes that call the sidecar build their\n// URLs from a hardcoded host, so nothing the webhook caller sent can redirect\n// them somewhere else.\nreturn [{\n  json: {\n    job_id: job.job_id,\n    filename: job.filename,\n    language: transcript.language || null,\n    caption_count: events,\n    word_count: words.length,\n    // The exact array this render was built from — normalised, sorted, with the\n    // segment fallback already applied. The sidecar stores it, and it is what\n    // the caption editor loads. Without it a misheard word could only be fixed\n    // by uploading the clip again.\n    words,\n    ass,\n  },\n}];\n"
+      },
+      "id": "44444444-4444-4444-8444-444444444444",
+      "name": "Build Captions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        300
+      ],
+      "onError": "continueErrorOutput",
+      "notes": "All styling lives here — font size, the 3/4 margin, colours,\nwords per group. Edit the STYLE block at the top; no rebuild\nof the container is needed."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://captions-api:8080/api/jobs/{{ $json.job_id }}/burn",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ass: $json.ass, caption_count: $json.caption_count, language: $json.language, words: $json.words }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "55555555-5555-4555-8555-555555555555",
+      "name": "Burn Subtitles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "captionsTok0001A",
+          "name": "captions-api token"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "Hands the subtitles over and returns immediately — the sidecar\nqueues the render and does it in its own time, one at a time.\n\nThis is what makes 300-clip batches possible. If this node\nwaited for ffmpeg, the 300th execution would sit on an open\nconnection for ~40 minutes and time out."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://captions-api:8080/api/jobs/{{ $('Webhook').first().json.body.job_id }}/fail",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ error: String($json.error?.message ?? $json.error?.description ?? $json.error ?? 'the captions workflow failed').slice(0, 900) }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "66666666-6666-4666-8666-666666666666",
+      "name": "Report Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        540
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "captionsTok0001A",
+          "name": "captions-api token"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Pushes the reason back to the sidecar so it shows up on the\nupload page instead of the clip sitting on 'rendering' forever."
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Re-render?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-render?": {
+      "main": [
+        [
+          {
+            "node": "Build Captions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Audio": {
+      "main": [
+        [
+          {
+            "node": "Transcribe",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribe": {
+      "main": [
+        [
+          {
+            "node": "Build Captions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Captions": {
+      "main": [
+        [
+          {
+            "node": "Burn Subtitles",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Burn Subtitles": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "captions-pipeline"
+  },
+  "tags": []
+}

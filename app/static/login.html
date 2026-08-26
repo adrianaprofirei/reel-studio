@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>captions — sign in</title>
+<link rel="stylesheet" href="static/app.css">
+<style>
+  body { display:grid; place-items:center; min-height:100vh; padding:24px; position:relative; }
+
+  /* A single amber caption line across the page behind everything, at the same
+     3/4 mark the renders put it. It is the product, stated once, quietly. */
+  body::before {
+    content:""; position:fixed; left:0; right:0; top:74%; height:1px;
+    background:linear-gradient(90deg, transparent, var(--accent-dim) 22%,
+               var(--accent-dim) 78%, transparent);
+    opacity:.5; pointer-events:none;
+  }
+
+  .box { width:100%; max-width:372px; position:relative; }
+  .brand { margin-bottom:26px; }
+  .brand h1 { font-size:29px; letter-spacing:-.045em; }
+  .brand h1 span { color:var(--accent); }
+  .brand p { color:var(--muted); font-size:13px; margin:8px 0 0; }
+  .brand .hi { color:var(--accent); background:var(--accent-dim);
+               padding:0 4px; border-radius:3px; }
+
+  form { background:var(--panel); border:1px solid var(--line);
+         border-radius:var(--r-lg); padding:22px; }
+  button[type=submit] { width:100%; justify-content:center; margin-top:4px; }
+  .foot { text-align:center; color:var(--faint); font-size:11.5px; margin-top:18px;
+          line-height:1.7; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="brand">
+    <h1>captions<span>.</span></h1>
+    <p>Reels in, <span class="hi">subtitles</span> burned in.</p>
+  </div>
+
+  <form id="f">
+    <div class="field">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" autocomplete="username" required autofocus>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="act pri lg" id="go">Sign in</button>
+    <div class="err" id="err"></div>
+  </form>
+
+  <div class="foot">No account? Ask an admin to make you one.</div>
+</div>
+
+<script>
+const f = document.getElementById('f');
+f.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('go');
+  const err = document.getElementById('err');
+  btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';
+  try {
+    const body = new URLSearchParams({
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value,
+    });
+    const r = await fetch('api/login', { method:'POST', body });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'could not sign in');
+    location.href = './';
+  } catch (ex) {
+    err.textContent = ex.message;
+    btn.disabled = false; btn.textContent = 'Sign in';
+    document.getElementById('password').select();
+  }
+});
+</script>
+</body>
+</html>

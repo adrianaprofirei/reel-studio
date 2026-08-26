@@ -1,0 +1,1100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>captions</title>
+<link rel="stylesheet" href="static/app.css">
+<style>
+/* ============================================================================
+   Shell. A left rail because this is a tool you live in, not a page you visit:
+   the workspace you are in and the section you are in should never be a thing
+   you have to go and look for.
+   ========================================================================= */
+
+#app { display:grid; grid-template-columns:var(--rail) 1fr; min-height:100vh; }
+
+/* ------------------------------------ rail ------------------------------ */
+.rail {
+  position:sticky; top:0; height:100vh; display:flex; flex-direction:column;
+  background:var(--panel); border-right:1px solid var(--line);
+  padding:16px 12px 12px; gap:3px; z-index:40;
+}
+/* Sprocket holes down the rail edge. Film stock, four pixels wide, and the
+   only decoration in the whole interface. */
+.rail::after {
+  content:""; position:absolute; top:0; bottom:0; right:-1px; width:1px;
+  background:repeating-linear-gradient(to bottom,
+    var(--line-2) 0 9px, transparent 9px 20px);
+  opacity:.55; pointer-events:none;
+}
+
+.brand {
+  font-size:17px; font-weight:800; letter-spacing:-.035em;
+  padding:5px 9px 14px; color:var(--text); display:block;
+}
+.brand:hover { text-decoration:none; }
+.brand span { color:var(--accent); }
+
+/* workspace switcher */
+.wsw { margin-bottom:12px; }
+.wsw > button {
+  width:100%; display:flex; align-items:center; gap:9px; text-align:left;
+  padding:9px 10px; border-radius:9px; cursor:pointer; font:inherit;
+  background:var(--panel-2); border:1px solid var(--line-2); color:var(--text);
+}
+.wsw > button:hover { border-color:var(--faint); }
+.wsw .mark { width:7px; height:22px; border-radius:2px; background:var(--accent); flex:none; }
+.wsw .nm { font-size:13px; font-weight:750; letter-spacing:-.01em; }
+.wsw .sub { font-size:10.5px; color:var(--faint); font-family:var(--mono); }
+.wsw .car { margin-left:auto; color:var(--faint); font-size:9px; flex:none; }
+.wsw .pop { min-width:100%; max-height:min(58vh,420px); overflow:auto; }
+
+.navlbl { padding:12px 10px 6px; }
+
+.nav { display:flex; flex-direction:column; gap:2px; }
+.nav a {
+  display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px;
+  color:var(--muted); font-size:13.5px; font-weight:650; cursor:pointer;
+  border-left:2px solid transparent; text-decoration:none;
+  transition:color .12s var(--ease), background .12s var(--ease);
+}
+.nav a:hover { color:var(--text); background:var(--panel-2); text-decoration:none; }
+.nav a.sel { color:var(--text); background:var(--panel-2); border-left-color:var(--accent); }
+.nav a .n {
+  margin-left:auto; font-family:var(--mono); font-size:11px; color:var(--faint);
+}
+.nav a.sel .n { color:var(--accent); }
+.nav a .gl { width:16px; text-align:center; opacity:.75; flex:none; font-size:12px; }
+
+.railfoot { margin-top:auto; display:flex; flex-direction:column; gap:9px; padding-top:12px; }
+
+.disk { padding:0 10px; }
+.disk .t { display:flex; justify-content:space-between; font-size:10.5px;
+           color:var(--faint); font-family:var(--mono); margin-bottom:5px; }
+.disk .bar { height:3px; border-radius:99px; background:var(--panel-3); overflow:hidden; }
+.disk .bar i { display:block; height:100%; background:var(--faint); transition:width .3s var(--ease); }
+.disk.warn .bar i { background:var(--accent); }
+.disk.crit .bar i { background:var(--bad); }
+
+.userbtn {
+  display:flex; align-items:center; gap:9px; width:100%; padding:8px 10px;
+  border-radius:8px; border:1px solid transparent; background:transparent;
+  color:var(--text); font:inherit; font-size:12.5px; cursor:pointer; text-align:left;
+}
+.userbtn:hover { background:var(--panel-2); border-color:var(--line); }
+.userbtn .av {
+  width:24px; height:24px; border-radius:7px; flex:none; display:grid;
+  place-items:center; background:var(--panel-3); color:var(--accent);
+  font-size:11px; font-weight:800; border:1px solid var(--line-2);
+}
+
+/* ------------------------------------ main ------------------------------ */
+main { min-width:0; display:flex; flex-direction:column; }
+
+.topbar {
+  position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:12px;
+  padding:0 24px; height:57px; flex:none;
+  background:rgba(12,12,14,.86); backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.topbar h1 { font-size:15.5px; letter-spacing:-.02em; }
+.topbar .sub { color:var(--faint); font-size:12px; font-family:var(--mono); }
+
+.view { padding:24px; max-width:1180px; width:100%; }
+
+/* ============================ workspace index =========================== */
+
+.wsgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(238px,1fr)); gap:12px; }
+.wscard {
+  position:relative; background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--r-lg); padding:16px; cursor:pointer; min-height:142px;
+  display:flex; flex-direction:column; gap:11px;
+  transition:border-color .14s var(--ease), background .14s var(--ease),
+             transform .14s var(--ease);
+}
+.wscard:hover { border-color:var(--line-2); background:var(--panel-2); transform:translateY(-1px); }
+.wscard::before {
+  content:""; position:absolute; left:16px; top:0; width:26px; height:2px;
+  background:var(--accent); opacity:0; transition:opacity .14s var(--ease);
+}
+.wscard:hover::before { opacity:1; }
+.wscard .hd { display:flex; align-items:flex-start; gap:8px; }
+.wscard .nm { font-weight:750; font-size:15px; letter-spacing:-.015em; flex:1;
+              overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wscard .acts { display:flex; gap:4px; opacity:0; transition:opacity .12s var(--ease); }
+.wscard:hover .acts, .wscard:focus-within .acts { opacity:1; }
+.wscard .n {
+  font-size:32px; font-weight:800; letter-spacing:-.04em; line-height:1;
+  font-family:var(--mono); font-variant-numeric:tabular-nums;
+}
+.wscard .n small { font-size:11.5px; font-weight:600; color:var(--faint);
+                   margin-left:7px; font-family:var(--ui); letter-spacing:0; }
+.wscard .tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; }
+.wscard.new {
+  align-items:center; justify-content:center; border-style:dashed;
+  color:var(--muted); text-align:center; gap:7px;
+}
+.wscard.new:hover { color:var(--accent); border-color:var(--accent-dim); }
+.wscard.new::before { display:none; }
+.wscard.new .plus { font-size:24px; font-weight:200; line-height:1; }
+.wscard.new .lbl { font-size:13px; font-weight:700; }
+
+/* ============================== model cards ============================= */
+
+.models { display:grid; grid-template-columns:repeat(auto-fill,minmax(196px,1fr));
+          gap:10px; margin-bottom:16px; }
+.model {
+  position:relative; background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--r-lg); padding:14px; cursor:pointer;
+  display:flex; flex-direction:column; gap:8px;
+  transition:border-color .14s var(--ease), background .14s var(--ease);
+}
+.model:hover { border-color:var(--line-2); background:var(--panel-2); }
+.model.sel { border-color:var(--accent); background:#17150a; }
+.model .nm { font-weight:750; font-size:14px; display:flex; align-items:center; gap:7px; }
+.model.sel .nm::before {
+  content:"●"; color:var(--accent); font-size:8px; line-height:1;
+}
+.model .price { font-family:var(--mono); font-size:19px; font-weight:700;
+                letter-spacing:-.03em; }
+.model .price small { font-size:10.5px; font-weight:600; color:var(--faint);
+                      margin-left:3px; font-family:var(--ui); letter-spacing:0; }
+.model .blurb { color:var(--muted); font-size:11.5px; line-height:1.5; }
+.model .caps { display:flex; flex-wrap:wrap; gap:4px; margin-top:auto; }
+
+/* ================================ composer ============================== */
+
+.composer { background:var(--panel); border:1px solid var(--line);
+            border-radius:var(--r-lg); padding:17px; }
+#prompt { min-height:104px; font-size:14.5px; }
+.opts { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
+        gap:11px; margin-top:14px; }
+.toggles { display:flex; flex-wrap:wrap; gap:18px; margin-top:15px; }
+.refrow { display:flex; align-items:center; gap:9px; margin-top:12px; flex-wrap:wrap; }
+.refthumb { width:40px; height:54px; border-radius:6px; object-fit:cover;
+            border:1px solid var(--line-2); }
+.gobar { display:flex; align-items:center; gap:14px; margin-top:17px;
+         padding-top:16px; border-top:1px solid var(--line); flex-wrap:wrap; }
+.cost { font-family:var(--mono); font-size:24px; font-weight:700; letter-spacing:-.04em; }
+.cost small { display:block; font-size:10px; font-weight:750; color:var(--faint);
+              letter-spacing:.09em; text-transform:uppercase; font-family:var(--ui); }
+
+.notice {
+  background:var(--panel-2); border:1px solid var(--line-2);
+  border-left:3px solid var(--accent); border-radius:var(--r);
+  padding:14px 16px; font-size:13px; color:var(--muted); margin-bottom:16px;
+  display:flex; align-items:center; gap:14px; flex-wrap:wrap; line-height:1.6;
+}
+.notice b { color:var(--text); }
+
+/* ================================ library =============================== */
+
+.subtabs { display:flex; gap:5px; margin-bottom:14px; }
+.subtabs button {
+  border:1px solid var(--line); background:var(--panel); color:var(--muted);
+  font:inherit; font-size:12.5px; font-weight:700; padding:7px 14px;
+  border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:7px;
+}
+.subtabs button:hover { color:var(--text); }
+.subtabs button.sel { border-color:var(--accent-dim); color:var(--text); background:#1a1708; }
+.subtabs em { font-style:normal; font-family:var(--mono); font-size:11px; color:var(--faint); }
+
+.photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(116px,1fr)); gap:10px; }
+.photo {
+  position:relative; aspect-ratio:3/4; border-radius:var(--r); overflow:hidden;
+  border:1px solid var(--line); background:var(--panel-2); cursor:pointer;
+  transition:border-color .12s var(--ease);
+}
+.photo:hover { border-color:var(--line-2); }
+.photo.sel { border-color:var(--accent); }
+.photo img { width:100%; height:100%; object-fit:cover; display:block; }
+.photo button {
+  position:absolute; top:6px; right:6px; width:24px; height:24px; border-radius:6px;
+  border:0; background:rgba(6,6,8,.78); color:#fff; cursor:pointer; font-size:11px;
+  opacity:0; transition:opacity .12s var(--ease);
+}
+.photo:hover button { opacity:1; }
+.photo button:hover { background:var(--bad); }
+.photo .cap {
+  position:absolute; inset:auto 0 0 0; padding:6px 8px; font-size:10px;
+  font-family:var(--mono); color:#dfe5ee;
+  background:linear-gradient(transparent,rgba(6,6,8,.9));
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+
+/* ---- library filter bar, shared by images and voice-overs ---- */
+.libbar { display:flex; gap:9px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+.libbar .filters button em { margin-left:5px; }
+
+/* multi-select tick on an image */
+.photo .pick {
+  position:absolute; top:6px; left:6px; width:20px; height:20px; border-radius:6px;
+  border:1px solid rgba(255,255,255,.4); background:rgba(6,6,8,.62);
+  display:grid; place-items:center; color:transparent; font-size:12px;
+  font-weight:800; cursor:pointer; z-index:2;
+}
+.photo:hover .pick { border-color:#fff; }
+.photo.on .pick { background:var(--accent); border-color:var(--accent);
+                  color:var(--accent-ink); }
+.photo.on { border-color:var(--accent); }
+/* status corner: a dot, so it never covers the picture */
+.photo .st {
+  position:absolute; top:7px; right:32px; width:8px; height:8px; border-radius:99px;
+  z-index:2; box-shadow:0 0 0 2px rgba(6,6,8,.55);
+}
+.photo .st.used { background:var(--ok); }
+.photo .st.failed { background:var(--bad); }
+.photo .st.unused { background:transparent; box-shadow:none; }
+.photo.isfailed { border-color:var(--bad-dim); }
+
+/* ---- voice-overs ---- */
+.vos { display:flex; flex-direction:column; gap:8px; }
+.vo {
+  display:grid; grid-template-columns:auto 1fr auto; gap:12px; align-items:start;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
+  padding:11px 13px; transition:border-color .12s var(--ease);
+}
+.vo:hover { border-color:var(--line-2); }
+.vo.on { border-color:var(--accent); background:#17150a; }
+.vo.isfailed { box-shadow:inset 2px 0 0 var(--bad); }
+.vo .tick { display:grid; place-items:center; padding-top:2px; }
+.vo .tick input { width:15px; height:15px; accent-color:var(--accent); cursor:pointer; margin:0; }
+.vo .mid { min-width:0; }
+.vo .b { font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.vo .m { font-size:11.5px; color:var(--faint); margin-top:5px; font-family:var(--mono);
+         overflow-wrap:anywhere; }
+.vo .m .e { color:var(--bad); font-family:var(--ui); }
+.vo .right { display:flex; align-items:center; gap:6px; }
+
+/* ---- batch composer ---- */
+.pairbar {
+  display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  background:var(--panel-2); border:1px solid var(--line-2);
+  border-radius:var(--r); padding:13px 15px;
+}
+.pairside b { display:block; font-family:var(--mono); font-size:22px; font-weight:700;
+              letter-spacing:-.035em; line-height:1.1; }
+.pairside i { display:block; font-style:normal; font-size:10.5px; color:var(--faint);
+              margin-top:2px; }
+.pairside.on b { color:var(--accent); }
+.pairbar .op { color:var(--faint); font-size:15px; }
+
+/* ---- batch progress ---- */
+.batches { display:flex; flex-direction:column; gap:9px; margin-bottom:8px; }
+.batch {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
+  padding:11px 13px;
+}
+.batch .hd { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.batch .nm { font-size:13px; font-weight:700; font-family:var(--mono); }
+.batch .m { font-size:11.5px; color:var(--faint); font-family:var(--mono); }
+.batch .bar { height:4px; border-radius:99px; background:var(--panel-3);
+              overflow:hidden; margin-top:10px; display:flex; }
+.batch .bar i { display:block; height:100%; transition:width .3s var(--ease); }
+.batch .bar .ok { background:var(--ok); }
+.batch .bar .no { background:var(--bad); }
+.batch .bar .go { background:var(--accent); }
+
+.texts { display:flex; flex-direction:column; gap:9px; }
+.text {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
+  padding:13px 15px; transition:border-color .12s var(--ease);
+}
+.text:hover { border-color:var(--line-2); }
+.text .t { font-weight:750; font-size:13.5px; margin-bottom:5px; }
+.text .b { color:var(--muted); font-size:12.5px; line-height:1.6;
+           display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+           overflow:hidden; white-space:pre-wrap; }
+.text .r { display:flex; gap:6px; margin-top:11px; }
+
+/* ================================= reels ================================ */
+
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr));
+         gap:1px; background:var(--line); border:1px solid var(--line);
+         border-radius:var(--r-lg); overflow:hidden; margin-bottom:16px; }
+.stat { background:var(--panel); padding:13px 14px; }
+.stat b { display:block; font-family:var(--mono); font-size:21px; font-weight:700;
+          letter-spacing:-.035em; line-height:1.15; }
+.stat i { display:block; font-style:normal; font-size:10.5px; color:var(--faint);
+          margin-top:3px; letter-spacing:.03em; }
+.stat.on b { color:var(--accent); }
+.stat.rdy b { color:var(--ok); }
+.stat.bad b { color:var(--bad); }
+
+/* toolbar: search, sort, filters — the things you reach for at 300 clips */
+.toolbar { display:flex; gap:9px; align-items:center; flex-wrap:wrap; margin:16px 0 12px; }
+.search { position:relative; flex:1 1 220px; max-width:340px; }
+.search input { padding-left:31px; font-size:13px; }
+.search .gl { position:absolute; left:11px; top:50%; transform:translateY(-50%);
+              color:var(--faint); font-size:12px; pointer-events:none; }
+.search .clr { position:absolute; right:7px; top:50%; transform:translateY(-50%);
+               background:none; border:0; color:var(--faint); cursor:pointer;
+               font-size:13px; padding:2px 4px; }
+.search .clr:hover { color:var(--text); }
+
+.filters { display:flex; gap:4px; flex-wrap:wrap; }
+.filters button {
+  border:1px solid var(--line); background:var(--panel); color:var(--muted);
+  font:inherit; font-size:12px; font-weight:700; padding:6px 11px;
+  border-radius:7px; cursor:pointer; display:flex; align-items:center; gap:6px;
+}
+.filters button:hover { color:var(--text); border-color:var(--line-2); }
+.filters button.sel { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+.filters em { font-style:normal; font-family:var(--mono); font-size:10.5px; opacity:.7; }
+
+/* selection bar — replaces the toolbar while things are ticked */
+.selbar {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  background:#1a1708; border:1px solid var(--accent-dim);
+  border-radius:var(--r); padding:9px 13px; margin:16px 0 12px;
+  animation:popin .14s var(--ease);
+}
+.selbar .cnt { font-family:var(--mono); font-weight:700; font-size:13px; color:var(--accent); }
+
+/* clip rows: a ledger, not a stack of cards */
+#list { border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden;
+        background:var(--panel); }
+#list .empty { border:0; border-radius:0; }
+.job {
+  display:grid; grid-template-columns:auto 46px 1fr auto; gap:13px;
+  align-items:center; padding:11px 14px; border-bottom:1px solid var(--line);
+  transition:background .1s var(--ease);
+}
+.job:last-child { border-bottom:0; }
+.job:hover { background:var(--panel-2); }
+.job.picked { background:#17150a; }
+.job.gone { opacity:.46; }
+.job.errr { box-shadow:inset 2px 0 0 var(--bad); }
+
+.job .tick { display:grid; place-items:center; }
+.job .tick input { width:15px; height:15px; accent-color:var(--accent); cursor:pointer; margin:0; }
+
+.thumb { width:46px; height:62px; border-radius:6px; object-fit:cover; display:block;
+         background:var(--panel-3); border:1px solid var(--line); }
+.thumb.ph { display:grid; place-items:center; color:var(--faint); font-size:15px; }
+
+.job .mid { min-width:0; }
+.job .nm2 { font-size:13.5px; font-weight:650; overflow:hidden;
+            text-overflow:ellipsis; white-space:nowrap; }
+/* Same treatment: a clip that fails in ffmpeg reports a long unbroken path, and
+   one of those has no break opportunity either. */
+.job .mt { font-size:11.5px; color:var(--faint); margin-top:3px; font-family:var(--mono);
+           overflow-wrap:anywhere; }
+.job .mt .e { color:var(--bad); font-family:var(--ui); }
+.job .right { display:flex; align-items:center; gap:6px; }
+
+/* generations list */
+.gens { display:flex; flex-direction:column; gap:9px; }
+.gen {
+  display:grid; grid-template-columns:46px 1fr auto; gap:13px; align-items:center;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
+  padding:11px 13px;
+}
+.gen.errr { box-shadow:inset 2px 0 0 var(--bad); }
+/* Load-bearing. A grid item's automatic minimum size is its min-content width,
+   and this cell holds a prompt set in nowrap — 1,500 characters of it. Without
+   this the 1fr track simply grows to fit, and the status chip and its buttons
+   are pushed clean outside the card. `.job .mid` has always had it; this row
+   never did. */
+.gen .mid { min-width:0; }
+.gen .p { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis;
+          white-space:nowrap; }
+/* Google's failure messages carry a 90-character URL with nothing to break on,
+   so ordinary wrapping cannot help it and it paints outside the cell even once
+   the track is allowed to shrink. */
+.gen .m { font-size:11.5px; color:var(--faint); margin-top:3px; font-family:var(--mono);
+          overflow-wrap:anywhere; }
+.gen .m .e { color:var(--bad); font-family:var(--ui); }
+.gen .m .h { color:var(--muted); font-family:var(--ui); }
+.gen .right { display:flex; align-items:center; gap:6px; }
+
+/* pager */
+#pager { display:flex; justify-content:center; align-items:center; gap:5px;
+         margin-top:16px; flex-wrap:wrap; }
+#pager button {
+  min-width:32px; height:32px; padding:0 9px; border-radius:7px;
+  border:1px solid var(--line-2); background:var(--panel-2); color:var(--muted);
+  font:inherit; font-family:var(--mono); font-size:12px; font-weight:600; cursor:pointer;
+}
+#pager button:hover:not(:disabled) { color:var(--text); border-color:var(--faint); }
+#pager button.sel { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+#pager button:disabled { opacity:.28; cursor:default; }
+#pager .gap { color:var(--faint); padding:0 3px; }
+.foot { text-align:center; color:var(--faint); font-size:11.5px; margin-top:12px;
+        font-family:var(--mono); }
+
+/* upload progress */
+#up { display:none; margin-top:11px; }
+#up.on { display:block; }
+#upTxt { display:flex; justify-content:space-between; font-size:11px;
+         color:var(--faint); margin-top:6px; font-family:var(--mono); }
+
+/* preview modal */
+#modal video { width:100%; border-radius:var(--r-lg); display:block; background:#000;
+               max-height:72vh; }
+#modal .cap2 { display:flex; align-items:center; gap:10px; margin-top:12px; }
+#modal .nm2 { font-size:13px; font-weight:650; overflow:hidden;
+              text-overflow:ellipsis; white-space:nowrap; }
+
+/* ============================ caption editor ============================
+   The transcript is the interface. Each word is its own box because each word
+   is its own subtitle event — what you see really is what gets burned in, and
+   correcting one leaves every other word's timing untouched.
+   ===================================================================== */
+
+#capModal .box { max-width:min(94vw,900px); }
+.capgrid { display:grid; grid-template-columns:minmax(0,282px) minmax(0,1fr); gap:16px; }
+.capgrid video { width:100%; border-radius:var(--r); display:block; background:#000;
+                 max-height:50vh; border:1px solid var(--line); }
+.capgrid .vnote { color:var(--faint); font-size:11px; margin-top:7px; line-height:1.5; }
+
+.capwords {
+  border:1px solid var(--line); border-radius:var(--r); background:var(--panel-2);
+  padding:11px; max-height:50vh; overflow:auto;
+  display:flex; flex-wrap:wrap; gap:5px; align-content:flex-start;
+}
+.w {
+  display:inline-flex; align-items:center; background:var(--panel);
+  border:1px solid var(--line-2); border-radius:7px;
+  transition:border-color .12s var(--ease), background .12s var(--ease);
+}
+.w:hover { border-color:var(--faint); }
+/* the word being spoken right now in the video above */
+.w.on { border-color:var(--accent); background:#1a1708; }
+.w b {
+  font-weight:650; font-size:13.5px; padding:5px 4px 5px 8px; outline:none;
+  min-width:10px; white-space:pre; cursor:text;
+}
+.w b:focus { color:var(--accent); }
+.w .x {
+  border:0; background:none; color:var(--faint); cursor:pointer; flex:none;
+  font-size:10px; padding:0 7px 0 3px; line-height:1; align-self:stretch;
+  opacity:0; transition:opacity .12s var(--ease);
+}
+.w:hover .x, .w b:focus ~ .x { opacity:1; }
+.w .x:hover { color:var(--bad); }
+.capmeta { font-family:var(--mono); font-size:11.5px; color:var(--faint); }
+
+/* ---- before / after ---- */
+#cmpModal .box { max-width:min(94vw,900px); }
+.cmpgrid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.cmpgrid figure { margin:0; }
+.cmpgrid img { width:100%; border-radius:var(--r); display:block; background:var(--panel-3);
+               border:1px solid var(--line); max-height:60vh; object-fit:contain; }
+.cmpgrid figcaption { font-size:11px; color:var(--faint); text-align:center;
+                      margin-top:7px; letter-spacing:.05em; text-transform:uppercase; }
+@media (max-width:700px) { .cmpgrid { grid-template-columns:1fr; } }
+
+/* ============================ command palette =========================== */
+
+#palette { align-items:flex-start; padding-top:12vh; }
+#palette .box { max-width:560px; padding:0; overflow:hidden; }
+#palette input {
+  border:0; border-bottom:1px solid var(--line); border-radius:0;
+  padding:15px 17px; font-size:15px; background:transparent;
+}
+#palette input:focus { border-color:var(--line); background:transparent; }
+#cmdList { max-height:52vh; overflow:auto; padding:6px; }
+.cmd {
+  display:flex; align-items:center; gap:11px; padding:9px 11px; border-radius:8px;
+  cursor:pointer; font-size:13px;
+}
+.cmd .gl { width:17px; text-align:center; color:var(--faint); flex:none; }
+.cmd .sub { color:var(--faint); font-size:11px; margin-left:auto; font-family:var(--mono); }
+.cmd.on { background:var(--panel-3); }
+.cmd.on .gl { color:var(--accent); }
+.cmdgrp { padding:11px 11px 5px; }
+
+/* ============================== shortcuts =============================== */
+
+.keys { display:grid; grid-template-columns:1fr 1fr; gap:22px 30px; }
+.keys h3 { margin:0 0 10px; color:var(--accent); font-size:10.5px;
+           text-transform:uppercase; letter-spacing:.1em; }
+.keys dl { margin:0; display:flex; flex-direction:column; gap:8px; }
+/* Only the rows inside a list — not the two column wrappers, which are also
+   divs and would otherwise lay their heading out beside the list. */
+.keys dl > div { display:flex; align-items:center; gap:10px; font-size:12.5px; }
+.keys dt { margin-left:auto; display:flex; gap:3px; }
+.keys dd { margin:0; color:var(--muted); }
+
+/* ============================== responsive ============================== */
+
+@media (max-width:920px) {
+  #app { grid-template-columns:1fr; }
+  .rail {
+    position:sticky; top:0; height:auto; flex-direction:row; align-items:center;
+    gap:9px; padding:9px 14px; border-right:0; border-bottom:1px solid var(--line);
+    overflow-x:auto;
+  }
+  .rail::after { display:none; }
+  .brand { padding:0 6px 0 0; }
+  .wsw { margin:0; min-width:168px; }
+  .navlbl, .disk { display:none; }
+  .nav { flex-direction:row; gap:3px; }
+  .nav a { border-left:0; border-bottom:2px solid transparent; padding:7px 11px; }
+  .nav a.sel { border-left:0; border-bottom-color:var(--accent); }
+  .railfoot { margin:0 0 0 auto; padding:0; }
+  .userbtn .who { display:none; }
+  .view { padding:16px; }
+  .topbar { padding:0 16px; }
+}
+@media (max-width:760px) {
+  .capgrid { grid-template-columns:1fr; }
+  .capgrid video { max-height:34vh; }
+  .capwords { max-height:32vh; }
+}
+@media (max-width:620px) {
+  .job { grid-template-columns:auto 40px 1fr; }
+  .job .thumb { width:40px; height:54px; }
+  .job .right { grid-column:1/-1; justify-content:flex-end; }
+  .gen { grid-template-columns:40px 1fr; }
+  .gen .right { grid-column:1/-1; justify-content:flex-end; }
+  .keys { grid-template-columns:1fr; }
+  #modal video { max-height:56vh; }
+}
+</style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ═══════════════════════════════ rail ═══════════════════════════════ -->
+  <aside class="rail">
+    <a class="brand" id="home" href="#" title="All workspaces">captions<span>.</span></a>
+
+    <div class="wsw menu" id="wsw" hidden>
+      <button id="wswBtn" title="Switch workspace">
+        <span class="mark"></span>
+        <span class="grow trunc stack">
+          <span class="nm trunc" id="wswName">—</span>
+          <span class="sub" id="wswMeta"></span>
+        </span>
+        <span class="car">▼</span>
+      </button>
+      <div class="pop left" id="wswPop"></div>
+    </div>
+
+    <div class="eyebrow navlbl" id="navLbl" hidden>Reels</div>
+    <nav class="nav" id="nav" hidden>
+      <a data-t="rlib"><span class="gl">▤</span>Library<span class="n" id="nLib"></span></a>
+      <a data-t="create"><span class="gl">✦</span>Create<span class="n" id="nCreate"></span></a>
+      <a data-t="reels"><span class="gl">▶</span>Clips<span class="n" id="nReels"></span></a>
+    </nav>
+    <div class="eyebrow navlbl" id="navLbl2" hidden>Images</div>
+    <nav class="nav" id="nav2" hidden>
+      <a data-t="ipics"><span class="gl">▤</span>Pictures<span class="n" id="nPics"></span></a>
+      <a data-t="images"><span class="gl">✦</span>Create &amp; edit</a>
+      <a data-t="iresults"><span class="gl">◨</span>Results<span class="n" id="nImg"></span></a>
+    </nav>
+
+    <div class="railfoot">
+      <div class="disk" id="disk" hidden>
+        <div class="t"><span>disk</span><span id="diskTxt">—</span></div>
+        <div class="bar"><i id="diskBar"></i></div>
+      </div>
+      <button class="act ghost sm" id="cmdHint" style="justify-content:flex-start">
+        <span style="opacity:.6">⌘</span> Commands <kbd style="margin-left:auto">K</kbd>
+      </button>
+      <div class="menu" id="userMenu">
+        <button class="userbtn" id="userBtn">
+          <span class="av" id="userAv">·</span>
+          <span class="who grow trunc" id="userName">…</span>
+        </button>
+        <div class="pop left up">
+          <div class="hd" id="userEmail"></div>
+          <a href="settings"><span class="gl">☁</span>Google Cloud</a>
+          <a href="admin" id="adminLink" hidden><span class="gl">☰</span>Manage people</a>
+          <button id="pwBtn"><span class="gl">✳</span>Change password</button>
+          <button id="keysBtn"><span class="gl">⌨</span>Keyboard shortcuts<kbd class="k">?</kbd></button>
+          <hr>
+          <button id="outBtn" class="dgr"><span class="gl">⏻</span>Sign out</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ═══════════════════════════════ main ═══════════════════════════════ -->
+  <main>
+    <header class="topbar">
+      <h1 id="ttl">Workspaces</h1>
+      <span class="sub" id="ttlSub"></span>
+      <div class="grow"></div>
+      <div class="row" id="topActs"></div>
+    </header>
+
+    <div class="view">
+
+      <!-- ───────────────────────── workspace index ───────────────────── -->
+      <section id="viewWs">
+        <p class="lead">Each workspace keeps its own clips, reference photos and
+          saved texts. Nothing is shared between them, and nothing is shared with
+          anyone else.</p>
+        <div class="empty" id="firstRun" hidden>
+          <b>No workspaces yet</b>
+          Make one and call it whatever the job is — a client, a batch, a month.
+          <div class="k"><kbd>N</kbd> makes one without touching the mouse.</div>
+        </div>
+        <div class="wsgrid" id="wsGrid"></div>
+      </section>
+
+      <!-- ─────────────────────────── inside one ──────────────────────── -->
+      <section id="viewWorkspace" hidden>
+
+        <!-- ····· Create ····· -->
+        <div id="tabCreate">
+          <div class="notice" id="needsGoogle" hidden>
+            <div class="grow"><b>Link a Google Cloud account to generate.</b>
+              Veo runs in your own project and bills to you — there is no shared key
+              and no central spend.</div>
+            <a class="act pri" href="settings">Set it up</a>
+          </div>
+
+          <div class="eyebrow" style="margin-bottom:9px">Model</div>
+          <div class="models" id="modelCards"></div>
+
+          <div class="subtabs" id="genModes">
+            <button data-g="single" class="sel">One at a time</button>
+            <button data-g="batch">Batch<em id="cPairs"></em></button>
+          </div>
+
+          <div class="composer">
+            <div id="modeSingle">
+              <label for="prompt">Describe the reel</label>
+              <textarea id="prompt" placeholder="A woman in her 40s speaking straight to camera in a sunlit kitchen, warm tone, natural light, handheld…"></textarea>
+
+              <div class="refrow">
+                <button class="act sm" id="fromTexts">Use a voice-over…</button>
+                <button class="act sm" id="saveText">Save as voice-over</button>
+                <div class="grow"></div>
+                <span id="refLabel" class="faint" style="font-size:12px">No reference photo</span>
+                <img id="refThumb" class="refthumb" hidden alt="">
+                <button class="act sm" id="pickPhoto">Choose photo…</button>
+                <button class="act sm" id="clearPhoto" hidden>Clear</button>
+              </div>
+            </div>
+
+            <div id="modeBatch" hidden>
+              <div class="notice">
+                <div class="grow"><b>Every clip in a batch uses
+                  <span id="tplSource">your prompt template</span>.</b>
+                  Only <code id="tokenName">{{Voice-over}}</code> changes — it becomes
+                  the line being spoken. Nothing else about the prompt moves.</div>
+                <button class="act sm" id="tplEdit">Edit for this workspace</button>
+              </div>
+
+              <div class="pairbar">
+                <div class="pairside"><b id="pairImages">—</b><i>images</i></div>
+                <span class="op">×</span>
+                <div class="pairside"><b id="pairVoices">—</b><i>voice-overs</i></div>
+                <span class="op">→</span>
+                <div class="pairside on"><b id="pairCount">—</b><i>pairs</i></div>
+                <div class="grow"></div>
+                <div class="subtabs" id="pairSrc" style="margin:0">
+                  <button data-src="auto" class="sel">All unused</button>
+                  <button data-src="selected">Only what I ticked</button>
+                </div>
+              </div>
+              <div class="hint" id="pairNote" style="margin-top:10px">
+                Paired in order: the first image with the first voice-over, and so on.
+              </div>
+            </div>
+
+            <div class="hint" id="fixedNote" hidden style="margin-top:14px"></div>
+
+            <div class="opts" id="opts">
+              <div id="optDur"><label for="dur">Length</label><select id="dur"></select></div>
+              <div id="optRes"><label for="res">Resolution</label><select id="res"></select></div>
+              <div id="optAsp"><label for="asp">Shape</label><select id="asp"></select></div>
+            </div>
+
+            <div class="toggles">
+              <label class="check"><input type="checkbox" id="audio" checked>
+                <span>Generate audio <span class="sub">— captions need speech</span></span></label>
+              <label class="check"><input type="checkbox" id="autocap" checked>
+                <span>Caption it automatically <span class="sub">— straight into the pipeline</span></span></label>
+            </div>
+
+            <div class="gobar">
+              <div class="cost"><span id="costVal">—</span><small>your cost</small></div>
+              <div class="grow"></div>
+              <span id="spend" class="faint mono" style="font-size:12px"></span>
+              <button class="act pri lg" id="go">Generate <kbd style="opacity:.65">⏎</kbd></button>
+            </div>
+            <div class="err" id="genErr"></div>
+          </div>
+
+          <div class="row" style="margin:22px 0 11px" id="batchHead" hidden>
+            <div class="eyebrow">Batches</div>
+          </div>
+          <div class="batches" id="batches"></div>
+          <div id="batchPager" class="foot" style="margin-top:12px"></div>
+
+          <div class="row" style="margin:22px 0 11px">
+            <div class="eyebrow">Generations</div>
+          </div>
+          <div class="gens" id="gens"></div>
+          <div id="gensPager" class="foot" style="margin-top:12px"></div>
+        </div>
+
+        <!-- ····· Pictures (the Images product's own library) ····· -->
+        <div id="tabPics" hidden>
+          <div class="dz" id="picDrop">
+            <div class="b">Drop pictures, or click to choose</div>
+            <div class="s">jpg · png · webp — edit them here, or use them as the first
+              frame of a reel</div>
+          </div>
+          <input type="file" id="picPicker" multiple accept="image/*">
+
+          <div class="libbar" style="margin-top:14px">
+            <div class="filters" id="picFilters"></div>
+            <div class="grow"></div>
+            <button class="act sm" id="picAllEverything">Select all</button>
+              <button class="act sm" id="picAll">Tick this page</button>
+            <button class="act sm" id="picNone" hidden>Clear</button>
+          </div>
+          <div class="selbar" id="picSel" hidden>
+            <span class="cnt" id="picSelCnt">0</span>
+            <span class="dim" style="font-size:12.5px">ticked</span>
+            <div class="grow"></div>
+            <button class="act sm pri" id="picEditAI">✦ Edit with AI</button>
+            <button class="act sm" id="picReset">Mark unused</button>
+            <button class="act sm dgr" id="picDel">Remove ticked</button>
+          </div>
+          <div class="photos" id="picGrid"></div>
+          <div id="picPager" class="foot" style="margin-top:14px"></div>
+        </div>
+
+        <!-- ····· Images ····· -->
+        <div id="tabImages" hidden>
+          <div class="notice" id="imgNeedsGoogle" hidden>
+            <div class="grow"><b>Link a Google Cloud account to make images.</b>
+              They bill to your own project, exactly as video does.</div>
+            <a class="act pri" href="settings">Set it up</a>
+          </div>
+
+          <div class="eyebrow" style="margin-bottom:9px">Model</div>
+          <div class="models" id="imgModelCards"></div>
+
+          <div class="composer">
+            <div class="subtabs" id="imgModes" style="margin-bottom:14px">
+              <button data-i="edit" class="sel">Edit pictures<em id="cImgSel"></em></button>
+              <button data-i="text">From a description</button>
+            </div>
+
+            <div id="imgSourceNote" class="notice" style="margin-bottom:14px">
+              <div class="grow" id="imgSourceText">Nothing ticked yet.</div>
+              <button class="act sm" id="imgGoPick">Pick pictures…</button>
+            </div>
+
+            <label for="imgPrompt" id="imgPromptLabel">What should change?</label>
+            <textarea id="imgPrompt" placeholder="Make the lighting warm golden hour. Keep everything else identical."></textarea>
+
+            <div class="opts">
+              <div><label for="imgAsp">Shape</label><select id="imgAsp"></select></div>
+              <div><label for="imgSize">Size</label><select id="imgSize"></select></div>
+              <div><label for="imgThink">Thinking</label><select id="imgThink"></select></div>
+            </div>
+
+            <div id="imgProgress" hidden style="margin-top:14px">
+              <div class="row" style="gap:10px;align-items:baseline">
+                <b id="imgProgTitle" style="font-size:13px"></b>
+                <span class="capmeta" id="imgProgMeta"></span>
+              </div>
+              <div class="batch" style="padding:0;border:0;background:none">
+                <div class="bar" style="margin-top:8px">
+                  <i class="ok" id="imgBarOk"></i>
+                  <i class="no" id="imgBarNo"></i>
+                  <i class="go" id="imgBarGo"></i>
+                </div>
+              </div>
+            </div>
+
+            <div class="gobar">
+              <div class="cost"><span id="imgCostVal">—</span><small>your cost</small></div>
+              <div class="grow"></div>
+              <span id="imgSpend" class="faint mono" style="font-size:12px"></span>
+              <button class="act pri lg" id="imgGo">Generate</button>
+            </div>
+            <div class="err" id="imgErr"></div>
+          </div>
+
+        </div>
+
+        <!-- ····· Image results ····· -->
+        <div id="tabIResults" hidden>
+          <div class="row" style="margin:0 0 11px">
+            <div class="eyebrow">Finished pictures</div>
+            <div class="grow"></div>
+            <button class="act sm" id="imgRetryAll" hidden>↻ Retry all failed</button>
+            <span id="imgSpend2" class="faint mono" style="font-size:12px"></span>
+          </div>
+          <div class="gens" id="imgList"></div>
+          <div id="imgPager2" class="foot" style="margin-top:12px"></div>
+        </div>
+
+        <!-- ····· Library ····· -->
+        <div id="tabLibrary" hidden>
+          <div class="subtabs" id="libTabs">
+            <button data-l="photos" class="sel">Images<em id="cPhotos"></em></button>
+            <button data-l="texts">Voice-overs<em id="cTexts"></em></button>
+          </div>
+
+          <div id="libPhotos">
+            <div class="dz" id="photoDrop">
+              <div class="b">Drop images, or click to choose</div>
+              <div class="s">jpg · png · webp — hundreds at a time is fine. Veo uses each
+                one as the first frame of its clip</div>
+            </div>
+            <input type="file" id="photoPicker" multiple accept="image/*">
+
+            <div class="libbar" style="margin-top:14px">
+              <div class="filters" id="imgFilters"></div>
+              <div class="grow"></div>
+              <button class="act sm" id="imgAllEverything">Select all</button>
+              <button class="act sm" id="imgAll">Tick this page</button>
+              <button class="act sm" id="imgNone" hidden>Clear</button>
+            </div>
+            <div class="selbar" id="imgSel" hidden>
+              <span class="cnt" id="imgSelCnt">0</span>
+              <span class="dim" style="font-size:12.5px">images ticked</span>
+              <div class="grow"></div>
+              <button class="act sm pri" id="imgEditAI">✦ Edit with AI</button>
+              <button class="act sm" id="imgReset">Mark unused</button>
+              <button class="act sm dgr" id="imgDel">Remove ticked</button>
+            </div>
+            <div class="photos" id="photoGrid"></div>
+            <div id="imgPager" class="foot" style="margin-top:14px"></div>
+          </div>
+
+          <div id="libTexts" hidden>
+            <div class="composer" style="margin-bottom:14px">
+              <label for="newBody">Add voice-overs</label>
+              <textarea id="newBody" style="min-height:96px"
+                placeholder="One spoken line per entry. Leave a blank line between them to add several at once…"></textarea>
+              <div class="row" style="margin-top:11px">
+                <span class="hint" id="newHint">A blank line starts a new voice-over.</span>
+                <div class="grow"></div>
+                <button class="act pri" id="addText">Add</button>
+              </div>
+            </div>
+
+            <div class="libbar">
+              <div class="filters" id="voFilters"></div>
+              <div class="grow"></div>
+              <button class="act sm" id="voAllEverything">Select all</button>
+              <button class="act sm" id="voAll">Tick this page</button>
+              <button class="act sm" id="voNone" hidden>Clear</button>
+            </div>
+            <div class="selbar" id="voSel" hidden>
+              <span class="cnt" id="voSelCnt">0</span>
+              <span class="dim" style="font-size:12.5px">voice-overs ticked</span>
+              <div class="grow"></div>
+              <button class="act sm" id="voReset">Mark unused</button>
+              <button class="act sm dgr" id="voDel">Remove ticked</button>
+            </div>
+            <div class="vos" id="voList"></div>
+            <div id="voPager" class="foot" style="margin-top:14px"></div>
+          </div>
+        </div>
+
+        <!-- ····· Reels ····· -->
+        <div id="tabReels" hidden>
+          <div class="stats" id="stats"></div>
+
+          <div class="dz" id="drop">
+            <div class="b">Drop clips, or click to choose</div>
+            <div class="s">mp4 · mov · webm · mkv — into <b id="dropWs">…</b></div>
+          </div>
+          <input type="file" id="picker" multiple accept="video/*">
+          <div id="up"><div class="prog"><i id="upBar"></i></div>
+            <div id="upTxt"><span></span><span></span></div></div>
+
+          <div class="toolbar" id="toolbar">
+            <div class="search">
+              <span class="gl">⌕</span>
+              <input type="search" id="q" placeholder="Search filenames…" autocomplete="off">
+              <button class="clr" id="qClr" hidden title="Clear">✕</button>
+            </div>
+            <div class="filters" id="filters"></div>
+            <div class="grow"></div>
+            <div class="menu" id="sortMenu">
+              <button class="act sm" id="sortBtn">Newest ▾</button>
+              <div class="pop"></div>
+            </div>
+            <a class="act pri sm" id="zip">↓ Download all</a>
+            <a class="act sm" id="zipNew" hidden>↓ New only</a>
+            <div class="menu" id="rmMenu">
+              <button class="act sm" id="rmBtn">Remove ▾</button>
+              <div class="pop">
+                <button data-scope="downloaded">Remove already downloaded</button>
+                <button data-scope="done">Remove finished</button>
+                <button data-scope="failed">Remove failed</button>
+                <hr>
+                <button data-scope="all" class="dgr">Remove everything here</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="selbar" id="selbar" hidden>
+            <span class="cnt" id="selCnt">0</span>
+            <span class="dim" style="font-size:12.5px">selected</span>
+            <button class="act sm" id="selAll">Select page</button>
+            <button class="act sm" id="selNone">Clear</button>
+            <div class="grow"></div>
+            <a class="act pri sm" id="selZip">↓ Download selected</a>
+            <button class="act sm dgr" id="selDel">Remove selected</button>
+          </div>
+
+          <div id="list"></div>
+          <div id="pager"></div>
+          <div class="foot" id="foot"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- ══════════════════════════════ overlays ══════════════════════════════ -->
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Preview">
+  <div class="box wide">
+    <video id="mv" controls playsinline></video>
+    <div class="cap2">
+      <div class="nm2 grow" id="mn"></div>
+      <button class="act" id="mEdit" hidden>✎ Edit captions</button>
+      <a class="act pri" id="md">↓ Download</a>
+      <button class="act" id="mx">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="cmpModal" role="dialog" aria-modal="true" aria-label="Before and after">
+  <div class="box big">
+    <h2>Before and after</h2>
+    <p class="why" id="cmpWhy"></p>
+    <div class="cmpgrid">
+      <figure><img id="cmpA" alt="before"><figcaption>Before</figcaption></figure>
+      <figure><img id="cmpB" alt="after"><figcaption>After</figcaption></figure>
+    </div>
+    <div class="foot">
+      <span class="capmeta" id="cmpMeta"></span>
+      <div class="grow"></div>
+      <a class="act" id="cmpDlA" download>↓ Original</a>
+      <a class="act pri" id="cmpDlB" download>↓ Result</a>
+      <button class="act" id="cmpClose">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="wsTplModal" role="dialog" aria-modal="true" aria-label="Workspace prompt template">
+  <div class="box big">
+    <h2>Prompt template for this workspace</h2>
+    <p class="why" id="wsTplWhy"></p>
+    <textarea id="wsTpl" spellcheck="false"
+              style="min-height:240px;font-family:var(--mono);font-size:12px;line-height:1.55"></textarea>
+    <div class="hint" id="wsTplHint" style="margin-top:8px"></div>
+    <div class="err" id="wsTplErr"></div>
+    <div class="foot">
+      <button class="act" id="wsTplInherit">Use my account template</button>
+      <div class="grow"></div>
+      <button class="act" id="wsTplCancel">Cancel</button>
+      <button class="act pri" id="wsTplSave">Save for this workspace</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="capModal" role="dialog" aria-modal="true" aria-label="Edit captions">
+  <div class="box">
+    <h2>Edit captions</h2>
+    <p class="why">Click a word to correct it. A space inside one splits it in two;
+      emptying one drops it. Every other word keeps the timing Whisper gave it, and
+      re-rendering never pays for another transcription.</p>
+    <div class="capgrid">
+      <div>
+        <video id="cv" controls playsinline preload="metadata"></video>
+        <div class="vnote">The current render — click any word to jump to it.</div>
+      </div>
+      <div class="capwords" id="capWords"></div>
+    </div>
+    <div class="err" id="capErr"></div>
+    <div class="foot">
+      <span class="capmeta" id="capMeta"></span>
+      <div class="grow"></div>
+      <button class="act" id="capReset">Reset</button>
+      <button class="act" id="capCancel">Cancel</button>
+      <button class="act pri" id="capSave">Re-render</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="pickModal" role="dialog" aria-modal="true">
+  <div class="box big">
+    <h2 id="pickTitle">Choose</h2>
+    <div id="pickBody" style="max-height:56vh;overflow:auto;margin-top:14px"></div>
+    <div class="foot"><div class="grow"></div>
+      <button class="act" id="pickCancel">Cancel</button></div>
+  </div>
+</div>
+
+<div class="modal" id="pwModal" role="dialog" aria-modal="true">
+  <div class="box">
+    <h2 id="pwTitle">Change password</h2>
+    <p class="why" id="pwWhy"></p>
+    <div class="field" id="curWrap"><label for="cur">Current password</label>
+      <input type="password" id="cur" autocomplete="current-password"></div>
+    <div class="field"><label for="np">New password</label>
+      <input type="password" id="np" autocomplete="new-password">
+      <div class="hint">At least 10 characters.</div></div>
+    <div class="err" id="pwErr"></div>
+    <div class="foot"><div class="grow"></div>
+      <button class="act" id="pwCancel">Cancel</button>
+      <button class="act pri" id="pwSave">Save</button></div>
+  </div>
+</div>
+
+<div class="modal" id="palette" role="dialog" aria-modal="true">
+  <div class="box">
+    <input type="text" id="cmdQ" placeholder="Jump to a workspace, or run a command…" autocomplete="off">
+    <div id="cmdList"></div>
+  </div>
+</div>
+
+<div class="modal" id="keysModal" role="dialog" aria-modal="true">
+  <div class="box big">
+    <h2>Keyboard</h2>
+    <p class="why">Everything here works from anywhere except while you are typing.</p>
+    <div class="keys">
+      <div>
+        <h3>Getting around</h3>
+        <dl>
+          <div><dd>Command palette</dd><dt><kbd>⌘K</kbd></dt></div>
+          <div><dd>All workspaces</dd><dt><kbd>G</kbd> <kbd>W</kbd></dt></div>
+          <div><dd>Create</dd><dt><kbd>G</kbd> <kbd>C</kbd></dt></div>
+          <div><dd>Library</dd><dt><kbd>G</kbd> <kbd>L</kbd></dt></div>
+          <div><dd>Reels</dd><dt><kbd>G</kbd> <kbd>R</kbd></dt></div>
+          <div><dd>Close / go up</dd><dt><kbd>Esc</kbd></dt></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Doing things</h3>
+        <dl>
+          <div><dd>New workspace</dd><dt><kbd>N</kbd></dt></div>
+          <div><dd>Search clips</dd><dt><kbd>/</kbd></dt></div>
+          <div><dd>Upload clips</dd><dt><kbd>U</kbd></dt></div>
+          <div><dd>Download all</dd><dt><kbd>D</kbd></dt></div>
+          <div><dd>Generate</dd><dt><kbd>⌘⏎</kbd></dt></div>
+          <div><dd>This list</dd><dt><kbd>?</kbd></dt></div>
+        </dl>
+      </div>
+    </div>
+    <div class="foot"><div class="grow"></div>
+      <button class="act" id="keysClose">Close</button></div>
+  </div>
+</div>
+
+<script src="static/ui.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

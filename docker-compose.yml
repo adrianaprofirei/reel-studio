@@ -1,0 +1,55 @@
+# Sidecar for the reel-captions pipeline.
+#
+# Deliberately a separate Compose project from the n8n stack: the live n8n
+# image is never rebuilt or restarted by anything in here. This stack joins
+# n8n's existing network so the two can talk over container names, but it owns
+# no part of n8n's lifecycle.
+
+services:
+  captions-api:
+    build: .
+    image: captions-api:latest
+    container_name: captions-api
+    restart: unless-stopped
+
+    env_file: .env
+
+    volumes:
+      - ./data:/data
+
+    # Loopback only. Public access comes through the host nginx, which already
+    # terminates TLS for the domain. Never publish this on 0.0.0.0 — a firewall
+    # that only admits your CDN's ranges on 80/443 is bypassed by an open 8088.
+    ports:
+      - "127.0.0.1:8088:8080"
+
+    networks:
+      - n8n
+
+    # Sized for a 3.7 GiB box that is already running n8n, a worker, Postgres
+    # and Redis in about 2 GiB. Capping here means a runaway ffmpeg gets its own
+    # container OOM-killed instead of taking the whole host down with it.
+    mem_limit: 900m
+    memswap_limit: 900m
+
+    # 1.0 of 2 vCPU. Combined with ffmpeg's own `-threads 1` this guarantees
+    # everything else on the box keeps a full core, even mid-render.
+    cpus: 1.0
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz').read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  n8n:
+    name: n8n-stack_default
+    external: true

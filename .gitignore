@@ -1,0 +1,29 @@
+# Secrets. .env.example is the template; the real one never ships.
+.env
+*.pem
+*.key
+*-key.json
+application_default_credentials.json
+
+# Runtime state: the database, uploads, renders, thumbnails, zips, the library.
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db.bak-*
+
+# Output from a local test run.
+proof/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors and OS
+.claude/
+.idea/
+.vscode/
+.DS_Store

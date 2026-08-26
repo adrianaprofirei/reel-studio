@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>captions — Google Cloud</title>
+<link rel="stylesheet" href="static/app.css">
+<style>
+  .two { display:grid; grid-template-columns:1.15fr .85fr; gap:14px; align-items:start; }
+  @media (max-width:860px) { .two { grid-template-columns:1fr; } }
+  .drop { border:1.5px dashed var(--line-2); border-radius:var(--r-lg); background:var(--panel-2);
+          padding:24px 18px; text-align:center; cursor:pointer;
+          transition:border-color .14s var(--ease), background .14s var(--ease); }
+  .drop:hover { border-color:var(--faint); }
+  .drop.over { border-color:var(--accent); background:#191603; }
+  .drop b { display:block; font-size:14px; margin-bottom:4px; }
+  .drop span { color:var(--muted); font-size:12.5px; }
+  .drop.has { border-style:solid; border-color:var(--ok); background:#0f2318; }
+  textarea { min-height:104px; font-family:var(--mono); font-size:12px; line-height:1.55; }
+  .steps { list-style:none; padding:0; margin:14px 0 0; }
+  .steps li { display:flex; gap:10px; align-items:flex-start; padding:9px 0;
+              border-top:1px solid var(--line); font-size:13px; }
+  .steps li:first-child { border-top:0; }
+  .steps .mark { width:18px; flex:none; font-weight:800; }
+  .steps .ok { color:var(--ok); } .steps .no { color:var(--bad); }
+  .steps .d { color:var(--muted); font-size:11.5px; margin-top:2px; word-break:break-word; }
+  .steps .h { color:var(--accent); font-size:11.5px; margin-top:4px; line-height:1.55; }
+  ol.guide { margin:0; padding-left:19px; color:var(--muted); font-size:12.5px; line-height:1.8; }
+  ol.guide li { margin-bottom:7px; }
+  ol.guide b { color:var(--text); }
+  ol.guide code { background:var(--panel-3); padding:1px 5px; border-radius:4px;
+                  font-size:11.5px; color:var(--text); }
+  .warn { background:#1c1503; border:1px solid var(--accent-dim);
+          border-left:3px solid var(--accent); border-radius:var(--r);
+          padding:12px 14px; color:#ded0a4; font-size:12.5px; margin-top:14px;
+          line-height:1.65; }
+  .warn b { color:var(--accent); }
+  .kv { display:flex; gap:10px; font-size:13px; padding:8px 0; border-top:1px solid var(--line); }
+  .kv:first-child { border-top:0; }
+  .kv span:first-child { color:var(--faint); width:128px; flex:none; font-size:12px; }
+  .kv span:last-child { word-break:break-all; font-family:var(--mono); font-size:12.5px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="pagetop">
+    <a class="mark" href="./">captions<span>.</span></a>
+    <span class="sep">/</span>
+    <h1>Settings</h1>
+    <div class="grow"></div>
+    <a class="act" href="./">← Back</a>
+  </div>
+
+  <div class="card" id="tplCard">
+    <h2>Prompt template</h2>
+    <p class="tag" style="margin:0 0 14px">
+      The whole Veo prompt, written once. Every generation sends this exact text
+      with <code id="tplToken">{{Voice-over}}</code> swapped for the line being
+      spoken — <b style="color:var(--text)">nothing else changes</b>, so a batch of
+      forty clips differs only in what the person says.
+    </p>
+    <div class="field">
+      <label for="tpl">Template</label>
+      <textarea id="tpl" spellcheck="false" style="min-height:230px"></textarea>
+      <div class="hint" id="tplHint"></div>
+    </div>
+    <div class="row" style="gap:9px;flex-wrap:wrap">
+      <button class="act pri" id="tplSave">Save template</button>
+      <button class="act" id="tplPreview">Preview</button>
+      <button class="act" id="tplInsert">Insert placeholder</button>
+      <div class="grow"></div>
+      <button class="act dgr" id="tplReset">Restore the default</button>
+    </div>
+    <div class="err" id="tplErr"></div>
+    <pre id="tplOut" hidden style="margin:14px 0 0;padding:13px;background:var(--panel-3);
+         border-radius:8px;overflow-x:auto;font-size:12px;line-height:1.65;
+         white-space:pre-wrap;word-break:break-word"></pre>
+  </div>
+
+  <h2 style="margin:26px 0 0">Google Cloud</h2>
+
+  <p class="tag" style="margin:18px 0 16px">
+    Generation runs on <b style="color:var(--text)">your</b> Google Cloud project and bills to
+    your account, not to anyone else's. Link it once here.
+  </p>
+
+  <div class="two">
+    <div>
+      <div class="card" id="linked" hidden>
+        <h2>Connected</h2>
+        <div id="linkedInfo"></div>
+        <div class="row" style="margin-top:14px">
+          <button class="act" id="check">Check connection</button>
+          <div class="grow"></div>
+          <button class="act dgr" id="unlink">Disconnect</button>
+        </div>
+        <ul class="steps" id="steps"></ul>
+      </div>
+
+      <div class="card">
+        <h2 id="formTitle">Link an account</h2>
+        <div class="field">
+          <label>Your Google credentials (JSON)</label>
+          <div class="drop" id="drop">
+            <b id="dropLabel">Drop the JSON here, or click to choose</b>
+            <span>It never leaves this server, and is encrypted before being stored</span>
+          </div>
+          <input type="file" id="file" accept=".json,application/json" hidden>
+          <details style="margin-top:9px">
+            <summary style="cursor:pointer;color:var(--muted);font-size:12.5px">
+              …or paste it</summary>
+            <textarea id="key" placeholder='{ "type": "authorized_user", ... }'
+                      style="margin-top:8px"></textarea>
+          </details>
+          <div class="hint" style="margin-top:8px">
+            Either your own Google login (<code>authorized_user</code>, from
+            <code>gcloud auth application-default login</code>) or a service
+            account key (<code>service_account</code>). The steps on the right
+            are for the first — it is much less setup.
+          </div>
+        </div>
+        <div class="row" style="gap:10px;align-items:flex-start">
+          <div class="field grow">
+            <label for="project">Project</label>
+            <input type="text" id="project" placeholder="my-veo-project">
+            <div class="hint">Which project to bill. A service account key already
+              says; your own login does not, so name it here.</div>
+          </div>
+          <div class="field" style="width:190px">
+            <label for="loc">Region</label>
+            <input type="text" id="loc" value="us-central1">
+          </div>
+        </div>
+        <div class="field">
+          <label for="bucket">Output bucket <span class="faint">— optional</span></label>
+          <input type="text" id="bucket" placeholder="leave empty unless you have one">
+          <div class="hint">You do not need this. Without a bucket every model hands
+            its result straight back and we save it here. Add one only if very large
+            videos ever fail to arrive.</div>
+        </div>
+        <button class="act pri" id="save">Save and check</button>
+        <div class="err" id="err"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Setting it up, once</h2>
+      <div class="warn" style="margin:0 0 14px">
+        <b>The short version.</b> A project with billing, the Vertex AI API on,
+        and one JSON key. No bucket, no roles to grant, nothing else.
+      </div>
+      <ol class="guide">
+        <li>In <b>Cloud Console</b>, pick or create a project with billing attached.</li>
+        <li>Enable the <b>Vertex AI API</b> on it.</li>
+        <li><b>IAM &amp; Admin → Service Accounts</b>. Use the one already called
+            <code>…-compute@developer.gserviceaccount.com</code> — it exists in every
+            project and already has the access this needs, so there is nothing to grant.
+            <b>Keys → Add key → JSON</b>, and drop that file on the left. That is it.</li>
+        <li>On <b>your own computer</b> — not this server — with the
+            <a href="https://cloud.google.com/sdk/docs/install" target="_blank"
+               rel="noopener">gcloud CLI</a> installed, run:
+          <pre style="margin:8px 0;padding:10px;background:var(--panel-3);border-radius:8px;
+                      overflow-x:auto;font-size:12px;line-height:1.6">gcloud auth application-default login
+gcloud auth application-default set-quota-project <b>YOUR_PROJECT</b></pre>
+          Sign in as the account that owns the project.</li>
+        <li>Drop the file it wrote on the left:
+          <div class="hint" style="margin-top:5px">
+            Windows <code>%APPDATA%\gcloud\application_default_credentials.json</code><br>
+            macOS / Linux <code>~/.config/gcloud/application_default_credentials.json</code>
+          </div>
+        </li>
+      </ol>
+      <div class="warn">
+        <b>This is you.</b> That file can do anything your Google account can, in
+        every project it can reach — so it is worth more than a service account
+        key, not less. It is sealed with <code>CAPTIONS_SECRET_KEY</code> before
+        being stored and is never sent back to the browser. Revoke it any time
+        with <code>gcloud auth application-default revoke</code>, or from
+        <b>Google Account → Security → Third-party access</b>.
+      </div>
+      <details style="margin-top:12px">
+        <summary style="cursor:pointer;color:var(--muted);font-size:12.5px">
+          Prefer a service account key?</summary>
+        <ol class="guide" style="margin-top:8px">
+          <li><b>IAM &amp; Admin → Service Accounts →</b> create one.</li>
+          <li>Grant it <code>roles/aiplatform.user</code> on the project, and
+              <code>roles/storage.objectAdmin</code> <b>on that bucket only</b>.
+              Never Owner or Editor.</li>
+          <li><b>Keys → Add key → JSON</b>, then drop that file on the left instead.</li>
+        </ol>
+        <div class="hint" style="margin-top:6px">More setup, but the credential is
+          scoped to those two roles rather than to all of you — better if this is
+          ever shared or long-lived.</div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<script src="static/ui.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+let keyText = '';
+
+async function api(url, method, body) {
+  const r = await fetch(url, {
+    method: method || 'GET',
+    headers: body ? {'Content-Type':'application/json'} : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { location.href = 'login'; throw new Error('signed out'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const detail = d.detail;
+    const e = new Error(typeof detail === 'string' ? detail : (detail?.error || r.statusText));
+    e.hint = typeof detail === 'object' ? detail?.hint : '';
+    throw e;
+  }
+  return d;
+}
+
+const when = (t) => t ? new Date(t * 1000).toLocaleString() : 'never';
+
+function showLinked(d) {
+  if (!d.linked) { $('linked').hidden = true; $('formTitle').textContent = 'Link an account'; return; }
+  $('linked').hidden = false;
+  const adc = d.auth_kind === 'authorized_user';
+  $('formTitle').textContent = 'Replace the credentials';
+  const pill = d.status === 'ok' ? '<span class="pill d">working</span>'
+             : d.status === 'invalid' ? '<span class="pill f">needs attention</span>'
+             : '<span class="pill g">not checked</span>';
+  $('linkedInfo').innerHTML =
+    `<div class="kv"><span>Status</span><span>${pill}</span></div>` +
+    `<div class="kv"><span>Project</span><span>${d.project_id}</span></div>` +
+    `<div class="kv"><span>${adc ? 'Signed in as' : 'Service account'}</span>` +
+      `<span>${d.client_email}</span></div>` +
+    `<div class="kv"><span>Credential</span><span>${
+      adc ? 'your Google login (ADC)' : 'service account key'}</span></div>` +
+    `<div class="kv"><span>Bucket</span><span>${d.bucket}</span></div>` +
+    `<div class="kv"><span>Region</span><span>${d.location}</span></div>` +
+    `<div class="kv"><span>Last checked</span><span>${when(d.last_checked_at)}</span></div>`;
+  $('bucket').value = d.bucket || '';
+  $('project').value = d.project_id || '';
+  $('loc').value = d.location || 'us-central1';
+}
+
+const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+
+function showSteps(report) {
+  if (!report?.steps) { $('steps').innerHTML = ''; return; }
+  $('steps').innerHTML = report.steps.map(s => `
+    <li><div class="mark ${s.ok ? 'ok' : 'no'}">${s.ok ? '✓' : '✕'}</div>
+      <div style="flex:1">
+        <div>${esc(s.step)}</div>
+        ${s.detail ? `<div class="d">${esc(s.detail)}</div>` : ''}
+        ${s.hint ? `<div class="h">${esc(s.hint)}</div>` : ''}
+        ${(s.link || s.action) ? `<div style="margin-top:8px;display:flex;gap:7px;flex-wrap:wrap">
+            ${s.action === 'enable-vertex'
+              ? '<button class="act sm pri" id="enableApi">Try to enable it</button>' : ''}
+            ${s.link ? `<a class="act sm" target="_blank" rel="noopener"
+                          href="${esc(s.link)}">${esc(s.link_label || 'Open')} ↗</a>` : ''}
+          </div>` : ''}
+      </div></li>`).join('');
+
+  const btn = $('enableApi');
+  if (btn) btn.addEventListener('click', async () => {
+    btn.disabled = true; btn.textContent = 'Enabling…';
+    $('err').textContent = '';
+    try {
+      const d = await api('api/google/enable-api', 'POST');
+      showLinked(d); showSteps(d);
+    } catch (e) {
+      $('err').textContent = e.message + (e.hint ? ` — ${e.hint}` : '');
+      btn.disabled = false; btn.textContent = 'Try to enable it';
+    }
+  });
+}
+
+/* ───────────────────────── prompt template ───────────────────────── */
+
+let tplToken = '{{Voice-over}}';
+
+function tplStatus(d) {
+  $('tplHint').textContent = (d.is_custom ? 'Your own template.' : 'The built-in default.')
+    + ` Must contain ${tplToken} exactly once. Up to ${d.max_length} characters.`;
+}
+
+async function loadTemplate() {
+  try {
+    const d = await api('api/template');
+    $('tpl').value = d.body;
+    tplToken = d.placeholder || tplToken;
+    $('tplToken').textContent = tplToken;
+    tplStatus(d);
+  } catch (e) { $('tplErr').textContent = e.message; }
+}
+
+$('tplSave').addEventListener('click', async () => {
+  $('tplErr').textContent = ''; $('tplOut').hidden = true;
+  const b = $('tplSave');
+  b.disabled = true; b.textContent = 'Saving…';
+  try {
+    const d = await api('api/template', 'PUT', { body: $('tpl').value });
+    $('tpl').value = d.body;
+    tplStatus({ ...d, max_length: 8000 });
+    window.UI.toast('Template saved', {
+      body: 'Every generation from now on uses it. Batches already running keep '
+          + 'the prompt they were queued with.', kind: 'ok' });
+  } catch (e) {
+    $('tplErr').textContent = e.message + (e.hint ? ` — ${e.hint}` : '');
+  } finally { b.disabled = false; b.textContent = 'Save template'; }
+});
+
+$('tplPreview').addEventListener('click', async () => {
+  $('tplErr').textContent = '';
+  try {
+    const d = await api('api/template/preview', 'POST', {
+      body: $('tpl').value,
+      voiceover: 'Honestly, I did not expect it to work this well.',
+    });
+    $('tplOut').textContent = d.prompt;
+    $('tplOut').hidden = false;
+  } catch (e) { $('tplErr').textContent = e.message; }
+});
+
+$('tplInsert').addEventListener('click', () => {
+  // At the cursor, not at the end — people put it mid-paragraph.
+  const t = $('tpl'), at = t.selectionStart ?? t.value.length;
+  t.value = t.value.slice(0, at) + tplToken + t.value.slice(t.selectionEnd ?? at);
+  t.focus();
+  t.selectionStart = t.selectionEnd = at + tplToken.length;
+});
+
+$('tplReset').addEventListener('click', async () => {
+  const ok = await window.UI.ask({
+    title: 'Restore the default template?', danger: true, yes: 'Restore',
+    why: 'Your own wording is discarded. Clips already generated are unaffected.' });
+  if (!ok) return;
+  try {
+    const d = await api('api/template', 'DELETE');
+    $('tpl').value = d.body;
+    tplStatus({ ...d, max_length: 8000 });
+    window.UI.toast('Default restored', { kind: 'ok' });
+  } catch (e) { $('tplErr').textContent = e.message; }
+});
+
+async function load() {
+  loadTemplate();
+  const d = await api('api/google');
+  if (!d.encryption_ready) {
+    $('err').textContent = 'The server has no CAPTIONS_SECRET_KEY set, so credentials '
+      + 'cannot be stored safely. Ask an admin to set one and restart.';
+    $('save').disabled = true;
+  }
+  showLinked(d);
+}
+
+$('drop').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => readFile($('file').files[0]));
+['dragenter','dragover'].forEach(e => $('drop').addEventListener(e, ev => {
+  ev.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave','drop'].forEach(e => $('drop').addEventListener(e, ev => {
+  ev.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', ev => { if (ev.dataTransfer.files[0]) readFile(ev.dataTransfer.files[0]); });
+
+function readFile(f) {
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    keyText = fr.result;
+    $('key').value = '';
+    $('drop').classList.add('has');
+    $('dropLabel').textContent = `✓ ${f.name}`;
+    try {
+      const j = JSON.parse(keyText);
+      // Fill the project in for them when the file already knows it: a service
+      // account key always does, and an ADC file does once set-quota-project
+      // has been run. Saves the commonest "why is this refused" round trip.
+      const p = j.project_id || j.quota_project_id;
+      if (p && !$('project').value) $('project').value = p;
+      if (j.client_email) $('dropLabel').textContent = `✓ ${j.client_email}`;
+      else if (j.type === 'authorized_user')
+        $('dropLabel').textContent = `✓ ${f.name} — your Google login`;
+    } catch { /* the server will explain it better than we can */ }
+  };
+  fr.readAsText(f);
+}
+
+$('save').addEventListener('click', async () => {
+  $('err').textContent = ''; showSteps(null);
+  const payload = {
+    key_json: (keyText || $('key').value).trim(),
+    bucket: $('bucket').value.trim(),
+    project_id: $('project').value.trim(),
+    location: $('loc').value.trim() || 'us-central1',
+  };
+  if (!payload.key_json) { $('err').textContent = 'Add the JSON first.'; return; }
+  $('save').disabled = true; $('save').textContent = 'Checking…';
+  try {
+    const d = await api('api/google', 'POST', payload);
+    keyText = ''; $('key').value = '';
+    $('drop').classList.remove('has'); $('dropLabel').textContent = 'Drop the JSON here, or click to choose';
+    showLinked(d); showSteps(d);
+  } catch (e) {
+    $('err').textContent = e.message + (e.hint ? ` — ${e.hint}` : '');
+  } finally { $('save').disabled = false; $('save').textContent = 'Save and check'; }
+});
+
+$('check').addEventListener('click', async () => {
+  $('err').textContent = '';
+  $('check').disabled = true; $('check').textContent = 'Checking…';
+  try {
+    const d = await api('api/google/check', 'POST');
+    showLinked(d); showSteps(d);
+  } catch (e) { $('err').textContent = e.message; }
+  finally { $('check').disabled = false; $('check').textContent = 'Check connection'; }
+});
+
+$('unlink').addEventListener('click', async () => {
+  const ok = await window.UI.ask({
+    title: 'Disconnect this Google account?', danger: true, yes: 'Disconnect',
+    why: 'The stored credentials are deleted from this server. Clips already '
+       + 'generated are unaffected, and you can link again at any time.' });
+  if (!ok) return;
+  try {
+    await api('api/google', 'DELETE');
+    showSteps(null);
+    await load();
+    window.UI.toast('Disconnected', { kind: 'ok' });
+  } catch (e) { $('err').textContent = e.message; }
+});
+
+load().catch(e => { $('err').textContent = e.message; });
+</script>
+</body>
+</html>

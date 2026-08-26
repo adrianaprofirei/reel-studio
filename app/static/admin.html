@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>captions — people</title>
+<link rel="stylesheet" href="static/app.css">
+<style>
+  .who { font-weight:650; }
+  .who small { display:block; color:var(--faint); font-weight:400; font-size:11.5px;
+               font-family:var(--mono); margin-top:2px; }
+  .who .tags { display:inline-flex; gap:5px; margin-left:7px; vertical-align:1px; }
+  .newrow { display:grid; grid-template-columns:1fr 1fr 1fr auto auto; gap:10px; align-items:end; }
+  .newrow .field { margin:0; }
+  .newrow .check { padding-bottom:9px; white-space:nowrap; }
+  .note {
+    background:var(--panel-2); border:1px solid var(--line);
+    border-left:3px solid var(--line-2); border-radius:var(--r);
+    padding:13px 15px; color:var(--muted); font-size:12.5px; line-height:1.65;
+  }
+  .note b { color:var(--text); }
+  .acts { display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap; }
+  .cred { font-family:var(--mono); font-size:13px; background:var(--panel-3);
+          border:1px solid var(--line-2); border-radius:8px; padding:11px 13px;
+          margin-top:4px; user-select:all; word-break:break-all; line-height:1.8; }
+  @media (max-width:820px) {
+    .newrow { grid-template-columns:1fr; }
+    table { font-size:12px; }
+    .acts { justify-content:flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="pagetop">
+    <a class="mark" href="./">captions<span>.</span></a>
+    <span class="sep">/</span>
+    <h1>People</h1>
+    <div class="grow"></div>
+    <a class="act" href="./">← Back</a>
+  </div>
+
+  <div class="card">
+    <h2>Add someone</h2>
+    <p class="lead" style="margin:6px 0 16px">They pick their own password the first
+      time they sign in, and start with no workspaces — they name their own.</p>
+    <div class="newrow" style="margin-bottom:16px">
+      <div class="field"><label for="ne">Email</label>
+        <input type="email" id="ne" placeholder="name@company.com"></div>
+      <div class="field"><label for="nn">Name</label>
+        <input type="text" id="nn" placeholder="optional"></div>
+      <div class="field"><label for="np">Starting password</label>
+        <input type="text" id="np" placeholder="at least 10 characters"></div>
+      <label class="check"><input type="checkbox" id="na"> <span>Admin</span></label>
+      <button class="act pri" id="addUser" style="margin-bottom:8px">Create</button>
+    </div>
+    <div class="note">
+      This box has no mail server, so <b>nothing is emailed</b> — you get the
+      credentials on screen and pass them on yourself.
+    </div>
+    <div class="err" id="uErr"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-bottom:14px">Everyone</h2>
+    <table><thead><tr>
+      <th>Person</th><th class="r">Workspaces</th><th class="r">Clips</th>
+      <th>Last seen</th><th class="r">Actions</th>
+    </tr></thead><tbody id="users"></tbody></table>
+  </div>
+
+  <div class="note">
+    <b>Workspaces belong to one person.</b> Everyone makes and manages their own,
+    and there is no way for you or anyone else to open somebody else's — being an
+    admin does not change that. The counts above are counts only. Deleting an
+    account deletes every workspace they own and every clip inside it.
+  </div>
+</div>
+
+<script src="static/ui.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const { toast, ask } = window.UI;
+let users = [];
+
+const ago = (t) => {
+  if (!t) return 'never';
+  const s = Date.now()/1000 - t;
+  if (s < 90) return 'just now';
+  if (s < 5400) return Math.round(s/60) + 'm ago';
+  if (s < 172800) return Math.round(s/3600) + 'h ago';
+  return Math.round(s/86400) + 'd ago';
+};
+const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = 'login'; throw new Error('signed out'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : (d.detail?.error || r.statusText));
+  return d;
+}
+const patch = (id, body) => api(`api/admin/users/${id}`, {
+  method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+
+/* Shown once, and it stays up until dismissed — this is the only time anyone
+   sees the password, so it must not time out while you are reaching for Slack. */
+function credentialsToast(email, pw) {
+  toast('Account ready', { kind: 'ok', ms: 0,
+    body: `${email}\n${pw}\n\nSend these over — they are not shown again.` });
+}
+
+async function load() {
+  users = (await api('api/admin/users')).users;
+  $('users').innerHTML = users.map(u => `
+    <tr data-u="${u.id}">
+      <td class="who">${esc(u.name || '—')}
+        <span class="tags">
+          ${u.is_admin ? '<span class="chip d">admin</span>' : ''}
+          ${!u.active ? '<span class="chip f">disabled</span>' : ''}
+          ${u.must_change ? '<span class="chip w">new</span>' : ''}
+        </span>
+        <small>${esc(u.email)}</small></td>
+      <td class="r dim">${u.workspace_count}</td>
+      <td class="r dim">${u.clip_count}</td>
+      <td class="dim">${ago(u.last_seen_at)}</td>
+      <td class="r"><div class="acts">
+        <button class="act sm" data-do="pw">Reset password</button>
+        <button class="act sm" data-do="admin">${u.is_admin ? 'Remove admin' : 'Make admin'}</button>
+        <button class="act sm" data-do="active">${u.active ? 'Disable' : 'Enable'}</button>
+        <button class="act sm dgr" data-do="del">Delete</button>
+      </div></td>
+    </tr>`).join('');
+}
+
+$('addUser').addEventListener('click', async () => {
+  $('uErr').textContent = '';
+  const em = $('ne').value.trim(), pw = $('np').value;
+  if (!em || !pw) { $('uErr').textContent = 'Email and a starting password are both needed.'; return; }
+  $('addUser').disabled = true;
+  try {
+    await api('api/admin/users', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ email: em, name: $('nn').value, password: pw,
+                             is_admin: $('na').checked }),
+    });
+    $('ne').value = $('nn').value = $('np').value = ''; $('na').checked = false;
+    await load();
+    credentialsToast(em, pw);
+  } catch (e) { $('uErr').textContent = e.message; }
+  finally { $('addUser').disabled = false; }
+});
+
+$('users').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-do]'); if (!b) return;
+  const id = b.closest('tr').dataset.u;
+  const u = users.find(x => x.id === id);
+  $('uErr').textContent = '';
+  try {
+    if (b.dataset.do === 'pw') {
+      const pw = await ask({ title: `New password for ${u.email}`, value: '',
+        placeholder: 'at least 10 characters', yes: 'Reset',
+        why: 'They are asked to change it on next sign-in, and every open session of theirs ends now.' });
+      if (!pw) return;
+      await patch(id, { password: pw });
+      credentialsToast(u.email, pw);
+    } else if (b.dataset.do === 'admin') {
+      await patch(id, { is_admin: !u.is_admin });
+      toast(u.is_admin ? 'Admin removed' : 'Made an admin', { kind: 'ok' });
+    } else if (b.dataset.do === 'active') {
+      await patch(id, { active: !u.active });
+      toast(u.active ? 'Account disabled' : 'Account enabled', { kind: 'ok' });
+    } else if (b.dataset.do === 'del') {
+      const ok = await ask({ title: `Delete ${u.email}?`, danger: true, yes: 'Delete',
+        why: `All ${u.workspace_count} workspace(s) they own and ${u.clip_count} clip(s) `
+           + 'go with them. There is nobody else those could belong to now. This cannot be undone.' });
+      if (!ok) return;
+      const r = await api(`api/admin/users/${id}`, { method:'DELETE' });
+      toast('Account deleted', { body: `${r.clips_removed} clip(s) removed`, kind: 'ok' });
+    }
+    await load();
+  } catch (ex) { $('uErr').textContent = ex.message; toast(ex.message, { kind:'bad' }); }
+});
+
+load().catch(e => { $('uErr').textContent = e.message; });
+</script>
+</body>
+</html>
