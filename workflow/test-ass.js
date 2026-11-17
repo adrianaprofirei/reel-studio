@@ -1,6 +1,6 @@
 // Runs the Code-node source outside n8n against a synthetic Whisper response,
 // so styling and timing bugs surface here instead of in a rendered video.
-//   docker run --rm -v /home/ubuntu/captions:/w -w /w --entrypoint node \
+//   docker run --rm -v "$PWD:/w" -w /w --entrypoint node \
 //     docker.n8n.io/n8nio/n8n:2.31.7 workflow/test-ass.js
 
 const fs = require('fs');

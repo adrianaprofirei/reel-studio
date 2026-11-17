@@ -29,6 +29,10 @@ services:
     # Sized for a 3.7 GiB box that is already running n8n, a worker, Postgres
     # and Redis in about 2 GiB. Capping here means a runaway ffmpeg gets its own
     # container OOM-killed instead of taking the whole host down with it.
+    #
+    # The box also has 2 GiB of swap, and the container limits on it still sum
+    # to more than its RAM, deliberately: swap is what makes that survivable,
+    # not a licence to raise them.
     mem_limit: 900m
     memswap_limit: 900m
 

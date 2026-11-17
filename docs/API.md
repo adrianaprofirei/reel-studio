@@ -87,7 +87,7 @@ curl -s -b "$JAR" -o reel-captioned.mp4 "$BASE/api/jobs/$JOB/download"
 | `GET /api/stats` | Counts, queue depth, ETA, rendered bytes, average render time, disk free |
 | `GET /api/jobs` | Paged. `limit`, `offset`, `status` (also `busy` and `ready`), `q` matches the filename, `sort` is one of `new`/`old`/`name`/`big`/`small`/`slow` |
 | `GET /api/jobs/{id}` | One clip |
-| `GET /api/jobs/{id}/poster` | Thumbnail, taken from the **rendered** output so it shows the actual captions |
+| `GET /api/jobs/{id}/poster` | Thumbnail. For a captioned clip it is taken from the **rendered** output, so it shows the actual captions; a clip with captions off gets one from the clip itself |
 | `GET /api/jobs/{id}/preview` | Inline and seekable (Range). Does **not** mark it downloaded |
 | `GET /api/jobs/{id}/download` | The finished mp4. Marks it downloaded |
 | `DELETE /api/jobs/{id}` | Drops the row and its files |

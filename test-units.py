@@ -5,7 +5,7 @@ Everything here is the logic that decides what gets generated and what it costs,
 which is the part a bug in would be expensive rather than annoying. Run it
 inside the image so the imports resolve the same way they do in production:
 
-    docker run --rm -v /home/ubuntu/captions:/w -w /w -e DATA_DIR=/tmp/units \\
+    docker run --rm -v "$PWD:/w" -w /w -e DATA_DIR=/tmp/units \\
       captions-api:latest python /w/test-units.py
 """
 

@@ -86,7 +86,7 @@ docker run --rm -v "$TMP:/t" --entrypoint ffprobe captions-api:latest \
   -of default=nw=1 /t/audio.mp3 | sed 's/^/   /'
 
 say "5. generating ASS from the real Code-node source"
-docker run --rm -v /home/ubuntu/captions:/w -v "$TMP:/t" -w /w \
+docker run --rm -v "$PWD:/w" -v "$TMP:/t" -w /w \
   --entrypoint node docker.n8n.io/n8nio/n8n:2.31.7 -e '
 const fs = require("fs");
 const SPEECH = [["So",0.20,0.38],["here",0.38,0.62],["is",0.62,0.76],["the",0.76,0.90],
@@ -154,7 +154,7 @@ docker run --rm -v "$TMP:/t" --entrypoint ffprobe captions-api:latest \
 say "9. grabbing frames to eyeball"
 mkdir -p proof
 for t in 1.00 4.40 8.60; do
-  docker run --rm -v "$TMP:/t" -v /home/ubuntu/captions/proof:/p \
+  docker run --rm -v "$TMP:/t" -v "$PWD/proof:/p" \
     --entrypoint ffmpeg captions-api:latest -hide_banner -loglevel error -y \
     -ss "$t" -i /t/out.mp4 -frames:v 1 "/p/frame-${t}.png"
 done
@@ -218,7 +218,7 @@ sys.exit(bad)
 [[ "$fails" -eq 0 ]] || { echo "   re-render checks failed"; exit 1; }
 
 curl -f "${ME[@]}" -o "$TMP/out2.mp4" "$BASE/api/jobs/$JOB/download"
-docker run --rm -v "$TMP:/t" -v /home/ubuntu/captions/proof:/p \
+docker run --rm -v "$TMP:/t" -v "$PWD/proof:/p" \
   --entrypoint ffmpeg captions-api:latest -hide_banner -loglevel error -y \
   -ss 1.60 -i /t/out2.mp4 -frames:v 1 /p/frame-edited.png
 echo "   proof/frame-edited.png written"

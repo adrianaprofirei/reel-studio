@@ -82,6 +82,11 @@ RENDER_QUEUE: asyncio.Queue[str]
 # same reason; this is the same bargain.
 ZIP_LOCK: asyncio.Lock
 
+# One thumbnail at a time for clips that skip captioning. Each is a single
+# decoded frame, but a batch lands four clips at once and the boot backfill
+# walks every clip still on disk — serialising keeps both off the render's CPU.
+POSTER_LOCK: asyncio.Lock
+
 
 # ------------------------------------------------------------------- job helpers
 
@@ -204,6 +209,7 @@ def _insert_job(*, path: Path, filename: str, workspace_id: str, user_id: str,
     else:
         _set(job_id, status="done", out_path=str(target),
              out_bytes=target.stat().st_size)
+        asyncio.create_task(_poster_only(job_id))
     return job_id
 
 
@@ -313,6 +319,47 @@ async def _render_worker() -> None:
             RENDER_QUEUE.task_done()
 
 
+async def _poster_only(job_id: str) -> None:
+    """Thumbnail for a clip that went straight to `done` without captions.
+
+    The render worker is the only other place a poster is made, and a generated
+    clip with auto-caption off never passes through it. Until 2026-09-30 none
+    of those clips had one — which by then was 99% of the volume (2,986 of
+    3,008 generated clips since 09-17): blank tiles in Reels, and ~1,800
+    poster 404s a day from the Generations list asking for them anyway.
+    """
+    row = _raw_job(job_id)
+    if row is None or row["poster_path"] or not row["out_path"]:
+        return
+    src, shot = Path(row["out_path"]), WORK_DIR / f"{job_id}.jpg"
+    if not src.exists():
+        return
+    async with POSTER_LOCK:
+        try:
+            info = await media.probe(src)
+            await media.poster(src, shot, (info["duration"] or 2.0) * 0.4)
+        except Exception as exc:  # noqa: BLE001 — a missing thumbnail is cosmetic
+            print(f"[poster] {job_id}: {exc}", flush=True)
+            return
+    if not shot.exists():
+        return
+    if _raw_job(job_id) is None:        # deleted while we were busy
+        shot.unlink(missing_ok=True)
+        return
+    _set(job_id, poster_path=str(shot))
+
+
+async def _backfill_posters() -> None:
+    """Posters for finished clips that never got one — see `_poster_only`."""
+    rows = store.db().execute(
+        "SELECT id FROM jobs WHERE status = 'done' AND poster_path IS NULL "
+        "AND out_path IS NOT NULL ORDER BY created_at DESC").fetchall()
+    for row in rows:
+        await _poster_only(row["id"])
+    if rows:
+        print(f"[boot] poster backfill: {len(rows)} clip(s) checked", flush=True)
+
+
 async def _purge_loop() -> None:
     while True:
         try:
@@ -332,12 +379,13 @@ async def _purge_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global RENDER_QUEUE, ZIP_LOCK
+    global RENDER_QUEUE, ZIP_LOCK, POSTER_LOCK
     for d in (IN_DIR, OUT_DIR, WORK_DIR, LIBRARY_DIR):
         d.mkdir(parents=True, exist_ok=True)
     conn = store.init()
     RENDER_QUEUE = asyncio.Queue()
     ZIP_LOCK = asyncio.Lock()
+    POSTER_LOCK = asyncio.Lock()
 
     # A zip is deleted when its response finishes, including when the browser
     # cancels. It is not deleted when the box dies mid-download — and these are
@@ -365,7 +413,8 @@ async def lifespan(app: FastAPI):
              asyncio.create_task(generate.poller()),
              asyncio.create_task(generate.sweeper()),
              asyncio.create_task(images.worker()),
-             asyncio.create_task(images.sweeper())]
+             asyncio.create_task(images.sweeper()),
+             asyncio.create_task(_backfill_posters())]
     if not secretbox.available():
         print("[warn] CAPTIONS_SECRET_KEY is unset — Google accounts cannot be linked",
               flush=True)
@@ -1677,6 +1726,12 @@ def _generation_json(row) -> dict[str, Any]:
     d = dict(row)
     d["generate_audio"] = bool(row["generate_audio"])
     d["auto_caption"] = bool(row["auto_caption"])
+    # The job behind a generation is purged after RETENTION_HOURS, so a job_id
+    # alone does not mean there is a thumbnail to fetch. The list used to ask
+    # regardless: 5,297 poster 404s in the 72h before 2026-09-30.
+    job = row["job_id"] and store.db().execute(
+        "SELECT poster_path FROM jobs WHERE id = ?", (row["job_id"],)).fetchone()
+    d["has_poster"] = bool(job and job["poster_path"])
     return d
 
 

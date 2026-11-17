@@ -198,6 +198,12 @@ Nothing here holds durable state outside `data/`. Backing up means `data/` plus
 `.env` — and they must travel **together**, because a database without
 `CAPTIONS_SECRET_KEY` cannot open a single stored credential.
 
+`backup.sh` does the part that cannot be rebuilt: a consistent `VACUUM INTO`
+snapshot of `jobs.db`, safe while the app is writing, plus `.env`, into
+`backups/` (directory 700, archives 600). Run it from cron; the restore steps
+are in its header. The clips and the library are not in it — a copy on the same
+disk would not survive the one failure that matters.
+
 ### Resource guardrails, all deliberate
 
 - `cpus: 1.0` in Compose plus `-threads 1` on ffmpeg — one full core is always
@@ -227,6 +233,7 @@ responding, and with no swap there is nowhere for a spike to go.
 | `401` from the sidecar | The n8n credential's token does not match `CAPTIONS_TOKEN`. Re-run `create-credential.sh` |
 | Captions render in Regular weight | The font was replaced with a **variable** TTF. libass renders those at their default instance. It must be a static ExtraBold |
 | Captions in the wrong place | Rotation metadata. Compare the `width`/`height` the job reports against the clip as it plays |
+| Clips `failed` with `The service is receiving too many requests from you` | That is n8n's wording for **any** HTTP 429 from the transcription call, including an OpenAI account with no credit left. The real reason is in `error.description` of the n8n execution. Fix the account, then `./retry-failed-captions.py` puts the failed clips back through captioning without regenerating them |
 | `507` on **Download all** | The zip needs the batch's size again in `data/work/`. Clear finished clips, or take it in two goes |
 | Credentials refuse to store | `CAPTIONS_SECRET_KEY` is unset or not valid base64 of 16/24/32 bytes. It refuses rather than storing plaintext |
 | Everything works, one feature is silently dead | A background task died. `docker compose logs captions-api \| grep -E '\[render\]\|\[veo\]\|\[image\]\|\[purge\]'` |

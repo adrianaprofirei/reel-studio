@@ -80,14 +80,15 @@ which is what makes a restart mid-batch a non-event.
 |---|---|---|
 | **Render** (`RENDER_QUEUE`) | **1**, single consumer | ffmpeg on 2 cores. Uploading 300 clips queues 300 renders; it does not start 300 encoders |
 | **Zip** (`ZIP_LOCK`) | **1**, a lock | A 155-clip zip is ~540 MB of temp file. Two at once, or one impatient double-click, would be 1 GB |
-| **Video generation** | **4 per user** (`VEO_CONCURRENCY`) | Runs on Google's hardware, so it is not this box being protected — it is the user's per-project Veo quota |
+| **Video generation** | **4 per user** (`VEO_CONCURRENCY`), round-robin between users | Runs on Google's hardware, so it is not this box being protected — it is the user's per-project Veo quota. A user at the cap is skipped, never waited on |
 | **Image generation** | **2 per user** (`IMAGE_CONCURRENCY`) | Same reason. Default image quota is small enough that a batch of seventeen exhausts it in seconds |
 
 Plus a purge loop, hourly, that deletes jobs older than `RETENTION_HOURS`.
 
-Six long-lived tasks are started in the FastAPI lifespan: the render worker,
+Seven long-lived tasks are started in the FastAPI lifespan: the render worker,
 the purge loop, the generation submitter, the generation poller, the generation
-sweeper, and the image worker and its sweeper. Each is wrapped so that an
+sweeper, and the image worker and its sweeper — plus a one-off pass at boot
+that gives a thumbnail to any clip on disk that lacks one. Each is wrapped so that an
 exception logs and continues — **a worker that dies takes the feature with it
 until the next restart**, which is the one failure mode with no user-visible
 error message.
@@ -119,6 +120,10 @@ uploading ─► preparing ─► queued ─► transcribing ─► queued_rende
 6. The render worker burns, generates a poster frame from the *output* (so the
    thumbnail shows the actual captions), records `render_seconds` and
    `out_bytes`, deletes the mp3, and sets `done`.
+
+A generated clip with captions turned off skips all of this and goes straight
+to `done`. Its thumbnail is taken from the clip itself, one at a time, so a
+batch landing four clips at once does not compete with a render for the CPU.
 
 ### A clip whose captions were corrected
 
@@ -157,6 +162,35 @@ only the collect step branches:
 | Poll | `fetchPredictOperation` | `GET …/interactions/{id}` |
 | Output | written to **the user's own bucket** | same, via `gcs_uri` in `response_format` |
 | Region | the credential's | `global`, on the bare host |
+
+### Sharing it between people
+
+Generation work is held **per user** and handed out **round-robin**. A user
+already at `VEO_CONCURRENCY` is skipped, not waited on, and the Vertex call
+runs as its own task, so a slow submission never stops the scheduler. The
+poller collects up to `VEO_COLLECT_CONCURRENCY` (default 4) finished operations
+at once, because collecting downloads the video, and one 20 MB download used to
+hold up everybody else's poll.
+
+The first version was a single FIFO whose one submitter slept for three seconds
+whenever the user at its head was at the cap — and everyone's work slept with
+it. On a real two-person day of 455 generations, only 4.79 of 8 slots were busy
+on average while work was waiting. `test-scheduler.py` replays that day and two
+other workloads against both designs:
+
+| workload | FIFO | round-robin |
+|---|---|---|
+| a real day, 2 users, 455 clips | 122 min, 54% busy | **76 min, 83%** |
+| one 200-clip batch, a colleague queues 10 behind it | colleague waits 15.9 min | **1.1 min** |
+| three users, 100 clips each | 70 min, 42% | **30 min, 90%** |
+
+With one user pushing bulk work, `VEO_CONCURRENCY` is the binding constraint and
+no scheduling beats it; what changes is that the person behind them stops paying
+for it. `test-scheduler-live.py` then drives the shipped `enqueue`,
+`_next_ready` and `submitter` against a temporary database with only the Vertex
+call replaced, and asserts the cap is never exceeded and no reservation leaks.
+
+### Where the video goes
 
 When the video lands it is downloaded from the bucket, **deleted there** so it
 does not quietly accumulate storage cost on somebody else's bill, written into

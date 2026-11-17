@@ -71,9 +71,12 @@ number in a Code node, hit re-render, done — with no rebuild and no restart.
 
 **Generation**
 - **Veo 3 / 3.1 / Fast / Lite** through `predictLongRunning`, and **Gemini
-  Omni Flash** through the Interactions API at `global`. One submitter and one
+  Omni Flash** through the Interactions API at `global`. One scheduler and one
   poller drive both; only the collect step branches. Output goes to the user's
   own Cloud Storage bucket, or comes back inline when they have not linked one.
+- **Fair between people.** Work is held per user and handed out round-robin; a
+  user at their concurrency cap is skipped, never waited on, so one person's
+  200-clip batch does not make a colleague's ten clips wait behind it.
 - **Image generation and editing** (Gemini "Nano Banana" family) whose output
   lands straight in the Library as an ordinary asset — edit forty photos with
   one instruction, then pair them with voice-overs as if you had uploaded them.
@@ -94,7 +97,7 @@ number in a Code node, hit re-render, done — with no rebuild and no restart.
 **The rest of a real product**
 - Email + password accounts, one-owner workspaces, an admin panel, a command
   palette, keyboard shortcuts, live counters and ETAs, paging, filtering,
-  search, thumbnails from the rendered output, shift-click range selection, and
+  search, thumbnails for every clip, shift-click range selection, and
   a single-file ZIP64 download of an entire batch.
 
 ---
@@ -109,6 +112,15 @@ for ffmpeg instead, the 300th execution in a batch would hold a connection open
 for the better part of an hour and time out. The queue is a single-consumer
 `asyncio.Queue`, so uploading 300 clips queues 300 renders — it does not start
 300 encoders on a 2-core box.
+
+**The generation queue is round-robin per user, and nothing sleeps in it.** The
+first version was one FIFO with a single submitter that paused for three seconds
+whenever the user at its head was at their cap — and everybody's work paused
+with it. On a real two-person day of 455 generations only 4.79 of 8 slots were
+busy on average while work was waiting. Holding work per user, skipping a full
+user instead of waiting on them, and running the Vertex call as its own task
+takes that day from 122 to 76 minutes in simulation, and a colleague's 10 clips
+queued behind a 200-clip batch from a 15.9-minute wait to 1.1.
 
 **The zip is built to a temp file, not streamed.** Streaming a zip means data
 descriptors, because entry sizes are not known when the local headers go out,
@@ -234,8 +246,8 @@ catalogue is data.
 
 ## Tests
 
-No CI, because the media path needs ffmpeg, a live server and real network. All
-four suites are runnable and all four pass:
+No CI, because the media path needs ffmpeg, a live server and real network.
+Every suite is runnable and every one passes:
 
 ```bash
 # 36 checks on caption timing, grouping, ASS escaping, geometry and fallbacks
@@ -246,8 +258,16 @@ docker run --rm -v "$PWD:/w" -w /w --entrypoint node \
 docker run --rm -v "$PWD:/w" -w /w --entrypoint python \
   captions-api:latest /w/test-units.py
 
-./test-access.sh    # 84 checks — 72 attempts to reach another account's data, all refused
-./test-batch.sh     # 34 checks on the batch pipeline against a live server, spends nothing
+# the scheduler: old FIFO against round-robin on real workloads, no Vertex calls
+docker run --rm -v "$PWD:/w" -w /w -e DATA_DIR=/tmp/s --entrypoint python \
+  captions-api:latest /w/test-scheduler.py
+
+# 17 checks driving the shipped scheduler against a temporary database
+docker run --rm -v "$PWD:/w" -w /w -e DATA_DIR=/tmp/l --entrypoint python \
+  captions-api:latest /w/test-scheduler-live.py
+
+./test-access.sh    # 85 checks — 72 attempts to reach another account's data, all refused
+./test-batch.sh     # 35 checks on the batch pipeline against a live server, spends nothing
 ./test-e2e.sh       # upload → transcribe → burn → download, writes real frames
 ```
 
@@ -275,7 +295,7 @@ app/                    the service — FastAPI, one container
   db.py                 schema, migration, and the one access rule
   auth.py               passwords, sessions, the two kinds of caller
   gcloud.py             everything that knows Google exists: both Vertex surfaces
-  generate.py           the video queue — submitter, poller, sweeper, resume
+  generate.py           the video queue — round-robin scheduler, poller, sweeper, resume
   images.py             the image queue — one worker, backoff on 429
   batches.py            pairing, batch creation, progress
   prompts.py            the prompt template and its {{Voice-over}} substitution
@@ -298,7 +318,9 @@ Dockerfile              python:3.12-slim + ffmpeg + the font, asserted at build
 docker-compose.yml      cpu and memory caps live here
 nginx-captions.conf     the location blocks · apply-nginx.sh applies them safely
 manage.sh               ./manage.sh create-admin …
-test-*.sh, test-units.py   the four suites
+backup.sh               nightly snapshot of the database and the key that seals it
+retry-failed-captions.py  re-captions clips whose captions step failed, no regeneration
+test-*.sh, test-*.py    the suites
 ```
 
 The service is called `captions-api` throughout: the project began as a
@@ -330,14 +352,13 @@ Honest about what has and has not been exercised:
   download, zip; the transcript editor (a word corrected, one split in two, one
   deleted, all three burned into the frames, with no second Whisper call);
   workspace isolation; the batch pipeline's bookkeeping, retry and resume.
-- **Verified against live Vertex** — a single generation reaching a finished
-  video, on both surfaces; endpoint and region resolution for every model in
+- **In daily production use** — over 17,000 generated clips finished since
+  August 2026, in 176 batches and up to 1,164 in a single day, by three people
+  working at the same time; endpoint and region resolution for every model in
   the catalogue.
-- **Not yet exercised** — a full *batch* producing finished clips, because that
-  costs real money on a real key; the browser interactions themselves, which
-  were reasoned through rather than clicked; three of the four Omni Flash
-  durations, which the API accepts as free-form strings and the model rejects
-  at generation time.
+- **Not yet exercised** — two of the four Omni Flash durations (4 s and 6 s);
+  8 s and 10 s carry all of the volume. The API accepts durations as free-form
+  strings and the model only rejects a bad one at generation time.
 
 ---
 

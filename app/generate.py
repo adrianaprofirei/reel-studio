@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -38,7 +39,27 @@ SWEEP_EVERY = float(os.environ.get("VEO_SWEEP_SECONDS", "60"))
 # Veo can take minutes. Well past that and something has gone quietly wrong.
 STUCK_AFTER = float(os.environ.get("VEO_TIMEOUT_SECONDS", "1800"))
 
-QUEUE: asyncio.Queue[str] = asyncio.Queue()
+# How many finished operations to collect at once. `_collect` downloads the
+# video inline, so a single sequential sweep means one 20 MB download stalls
+# everybody else's poll — including a different user's.
+COLLECT_CONCURRENCY = int(os.environ.get("VEO_COLLECT_CONCURRENCY", "4"))
+
+# The scheduler. One global FIFO used to sit here, and it cost far more than it
+# looked like: when a user was at `PER_USER_LIMIT` the submitter slept three
+# seconds *inside its single worker*, so the whole pipeline — every user —
+# stopped while it waited. Measured on the two-user day of 2026-09-23: 455
+# generations, only 4.79 of 8 slots occupied on average while work was queued,
+# i.e. **40% of the capacity the box already had was spent asleep**, and both
+# users waited an average of 96 minutes from queue to submit.
+#
+# So work is held per user and handed out round-robin. A user at their limit is
+# *skipped*, never waited on, which is what stops one person's 200-clip batch
+# from being everybody else's problem.
+PENDING: dict[str, deque[str]] = defaultdict(deque)
+_RING: deque[str] = deque()                    # users with work, round-robin order
+_RESERVED: dict[str, int] = defaultdict(int)   # slots handed out, not yet visible in the DB
+_QUEUED: set[str] = set()                      # membership, so a duplicate enqueue is free
+_WAKE = asyncio.Event()                        # new work arrived, or a slot came free
 
 # main.py registers this so we can hand a finished video to the captions
 # pipeline without importing main and creating a cycle.
@@ -124,7 +145,56 @@ def _fail(gen_id: str, exc: Exception) -> None:
 
 
 def enqueue(gen_id: str) -> None:
-    QUEUE.put_nowait(gen_id)
+    """Hand a generation to the scheduler. Idempotent — the sweeper and
+    `resume_on_boot` both re-enqueue liberally and must stay free to do so."""
+    if gen_id in _QUEUED:
+        return
+    row = store.db().execute(
+        "SELECT user_id FROM generations WHERE id = ?", (gen_id,)).fetchone()
+    if row is None:
+        return
+    uid = row["user_id"] or ""
+    PENDING[uid].append(gen_id)
+    _QUEUED.add(gen_id)
+    if uid not in _RING:
+        _RING.append(uid)
+    _WAKE.set()
+
+
+def qsize() -> int:
+    """Everything waiting to be submitted, across all users."""
+    return len(_QUEUED)
+
+
+def _next_ready() -> tuple[str, str] | None:
+    """The next (user_id, gen_id) that can actually be submitted right now.
+
+    Walks the user ring at most once. A user at their limit is skipped, not
+    waited on — that skip is the whole point of this function. Returns None
+    when nothing is eligible, which means either nothing is queued or everyone
+    is genuinely full; the caller then waits on `_WAKE` instead of spinning.
+
+    A slot is reserved here and released in `_run_submit`, because the DB does
+    not show the generation as in-flight until `_submit_one` sets `submitting`,
+    and without the reservation several tasks would read the same free slot.
+    """
+    checked, users = 0, len(_RING)
+    while checked < users and _RING:
+        uid = _RING[0]
+        queued = PENDING.get(uid)
+        if not queued:
+            _RING.popleft()          # out of work: drop out of the ring entirely
+            users -= 1
+            continue
+        _RING.rotate(-1)             # its turn is spent either way — keeps it fair
+        checked += 1
+        if _in_flight(uid) + _RESERVED[uid] >= PER_USER_LIMIT:
+            continue
+        gen_id = queued.popleft()
+        _QUEUED.discard(gen_id)
+        _RESERVED[uid] += 1
+        return uid, gen_id
+    return None
 
 
 def _in_flight(user_id: str) -> int:
@@ -167,9 +237,11 @@ async def _submit_one(gen_id: str) -> None:
         return
 
     if _in_flight(row["user_id"]) >= PER_USER_LIMIT:
-        # Come back to it — do not spin, and do not drop it.
-        await asyncio.sleep(3)
-        QUEUE.put_nowait(gen_id)
+        # Should not happen: the scheduler reserves a slot before handing work
+        # over. Kept as a net so the cap is never exceeded if it ever does —
+        # and it puts the work back rather than dropping it. It must not sleep:
+        # sleeping here is exactly the bug this scheduler was written to fix.
+        enqueue(gen_id)
         return
 
     try:
@@ -273,15 +345,44 @@ async def _collect(row) -> None:
     _finish(row, gen_id, size)
 
 
+async def _run_submit(uid: str, gen_id: str) -> None:
+    """One submission, off the scheduler loop.
+
+    It runs as its own task because `_submit_one` makes a network call to
+    Vertex — with the reference image in the body, so seconds, not
+    milliseconds. Awaiting it inline would put the single scheduler back to
+    sleep for the duration and re-create the stall this design removes.
+    """
+    try:
+        await _submit_one(gen_id)
+    except Exception as exc:  # noqa: BLE001 — one submission must not kill the loop
+        print(f"[veo submit] {gen_id}: {exc}", flush=True)
+    finally:
+        # By now the row is `generating` or `failed`, so the DB tells the truth
+        # about this slot again and the reservation can go.
+        _RESERVED[uid] = max(0, _RESERVED[uid] - 1)
+        _WAKE.set()
+
+
 async def submitter() -> None:
     while True:
-        gen_id = await QUEUE.get()
         try:
-            await _submit_one(gen_id)
+            nxt = _next_ready()
         except Exception as exc:  # noqa: BLE001 — the worker must never die
-            print(f"[veo submit] {gen_id}: {exc}", flush=True)
-        finally:
-            QUEUE.task_done()
+            print(f"[veo submit] scheduler: {exc}", flush=True)
+            nxt = None
+        if nxt is None:
+            # Nothing eligible: either nothing is queued, or every user is at
+            # their limit. Wait to be woken rather than polling. The ceiling is
+            # a backstop for a wake-up that never comes — it costs a second,
+            # where the old code cost three per item, always.
+            _WAKE.clear()
+            try:
+                await asyncio.wait_for(_WAKE.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+            continue
+        asyncio.create_task(_run_submit(*nxt))
 
 
 async def poller() -> None:
@@ -295,11 +396,26 @@ async def poller() -> None:
             rows = store.db().execute(
                 "SELECT * FROM generations WHERE status = 'generating' "
                 "AND operation_name IS NOT NULL ORDER BY submitted_at").fetchall()
-            for row in rows:
-                try:
-                    await _collect(row)
-                except Exception as exc:  # noqa: BLE001 — one bad row must not
-                    _fail(row["id"], exc)      # stall everybody else's
+
+            # Collected a few at a time rather than strictly one after another.
+            # `_collect` downloads the finished video inline, so sequentially a
+            # single slow download held up every other user's poll behind it —
+            # and `ORDER BY submitted_at` meant whoever started first was always
+            # first in that queue.
+            sem = asyncio.Semaphore(COLLECT_CONCURRENCY)
+
+            async def collect_one(r) -> None:
+                async with sem:
+                    try:
+                        await _collect(r)
+                    except Exception as exc:  # noqa: BLE001 — one bad row must not
+                        _fail(r["id"], exc)      # stall everybody else's
+
+            if rows:
+                await asyncio.gather(*(collect_one(r) for r in rows))
+                # Something may have finished and freed a slot; do not make the
+                # submitter discover that on its own a second later.
+                _WAKE.set()
         except Exception as exc:  # noqa: BLE001
             print(f"[veo poll] {exc}", flush=True)
         await asyncio.sleep(POLL_EVERY)
@@ -308,19 +424,19 @@ async def poller() -> None:
 async def sweeper() -> None:
     """Re-enqueue anything left `queued` that nobody is working on.
 
-    The queue of record is the `generations` table; `QUEUE` is only a nudge to
-    the submitter. Those two can drift — a task cancelled at just the wrong
-    moment, an exception between the INSERT and the enqueue — and on a batch of
-    four hundred running for an hour, "almost never" is not a safe bet. Anything
-    the in-memory queue has lost is picked back up within a minute.
+    The queue of record is the `generations` table; the in-memory scheduler is
+    only a nudge to the submitter. Those two can drift — a task cancelled at
+    just the wrong moment, an exception between the INSERT and the enqueue —
+    and on a batch of four hundred running for an hour, "almost never" is not a
+    safe bet. Anything the scheduler has lost is picked back up within a minute.
 
-    Re-enqueuing something already in `QUEUE` is harmless: `_submit_one` re-reads
-    the row and returns immediately unless it is still `queued`.
+    Re-enqueuing something already pending is free: `enqueue` is idempotent, and
+    `_submit_one` re-reads the row and returns unless it is still `queued`.
     """
     while True:
         await asyncio.sleep(SWEEP_EVERY)
         try:
-            if QUEUE.qsize():
+            if qsize():
                 continue            # the submitter still has work; leave it alone
             rows = store.db().execute(
                 "SELECT id FROM generations WHERE status = 'queued' "
@@ -329,7 +445,7 @@ async def sweeper() -> None:
                 print(f"[veo sweep] re-queued {len(rows)} stranded generation(s)",
                       flush=True)
             for row in rows:
-                QUEUE.put_nowait(row["id"])
+                enqueue(row["id"])
         except Exception as exc:  # noqa: BLE001 — the worker must never die
             print(f"[veo sweep] {exc}", flush=True)
 
@@ -349,7 +465,7 @@ def resume_on_boot() -> None:
         "ORDER BY created_at")]
     for gen_id in queued:
         conn.execute("UPDATE generations SET status='queued' WHERE id=?", (gen_id,))
-        QUEUE.put_nowait(gen_id)
+        enqueue(gen_id)   # same connection, so it reads back the row it just wrote
     cur = conn.execute(
         "UPDATE generations SET status='generating' "
         "WHERE status='downloading' AND operation_name IS NOT NULL")

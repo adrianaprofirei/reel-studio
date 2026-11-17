@@ -152,7 +152,8 @@ function paintRail() {
 }
 
 function paintDisk(s) {
-  if (!s || !s.disk_total) { $('disk').hidden = true; return; }
+  // The box's free space is the admin's concern; members only see their clips.
+  if (!s || !s.disk_total || !me?.is_admin) { $('disk').hidden = true; return; }
   const used = 1 - s.disk_free / s.disk_total;
   $('disk').hidden = false;
   $('diskBar').style.width = Math.min(100, used * 100).toFixed(1) + '%';
@@ -848,8 +849,8 @@ async function refreshGenerations() {
                   g.generate_audio ? 'audio' : 'silent',
                   g.est_cost_usd ? usd(g.est_cost_usd) : ''].filter(Boolean);
     return `<div class="gen ${g.status === 'failed' ? 'errr' : ''}">
-      ${g.job_id ? `<img class="thumb" loading="lazy" src="api/jobs/${g.job_id}/poster" alt="">`
-                 : '<div class="thumb ph">✦</div>'}
+      ${g.job_id && g.has_poster ? `<img class="thumb" loading="lazy" src="api/jobs/${g.job_id}/poster" alt="">`
+                                 : '<div class="thumb ph">✦</div>'}
       <div class="mid">
         <div class="p">${esc(g.prompt_text || '')}</div>
         <div class="m">${g.error
