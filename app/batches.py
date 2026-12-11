@@ -198,12 +198,15 @@ def progress(workspace_id: str, limit: int = 5, offset: int = 0) -> dict[str, An
     """
     limit = max(1, min(int(limit), 50))
     offset = max(0, int(offset))
+    # Long reels stamp their clips with a batch_id too (so retry and cancel
+    # work on them), but they have their own list; they are not batches here.
+    not_long = "AND batch_id NOT IN (SELECT id FROM longreels)"
     total = store.db().execute(
         "SELECT COUNT(DISTINCT batch_id) n FROM generations "
-        "WHERE workspace_id = ? AND batch_id IS NOT NULL",
+        f"WHERE workspace_id = ? AND batch_id IS NOT NULL {not_long}",
         (workspace_id,)).fetchone()["n"]
     rows = store.db().execute(
-        """
+        f"""
         SELECT batch_id,
                COUNT(*)                                              total,
                SUM(status = 'done')                                  done,
@@ -213,7 +216,7 @@ def progress(workspace_id: str, limit: int = 5, offset: int = 0) -> dict[str, An
                MAX(updated_at)                                       updated_at,
                SUM(COALESCE(est_cost_usd, 0))                        est_cost_usd
           FROM generations
-         WHERE workspace_id = ? AND batch_id IS NOT NULL
+         WHERE workspace_id = ? AND batch_id IS NOT NULL {not_long}
          GROUP BY batch_id
          ORDER BY started_at DESC
          LIMIT ? OFFSET ?
@@ -224,7 +227,7 @@ def progress(workspace_id: str, limit: int = 5, offset: int = 0) -> dict[str, An
     # page 1 is where the work is.
     live = store.db().execute(
         f"SELECT COUNT(*) n FROM generations WHERE workspace_id = ? "
-        f"AND batch_id IS NOT NULL AND status IN ({','.join('?' * len(LIVE))})",
+        f"AND batch_id IS NOT NULL {not_long} AND status IN ({','.join('?' * len(LIVE))})",
         (workspace_id, *LIVE)).fetchone()["n"]
 
     return {

@@ -872,3 +872,45 @@ async def generate_image(cred: Credentials, *, model: str, prompt: str,
                                "source pictures outright. Try rewording.")
     raise GoogleError("the model finished but returned no image",
                       hint=f"Raw response: {json.dumps(payload)[:300]}")
+
+
+# ------------------------------------------------------------- understanding
+#
+# A model that watches a video and answers in JSON — the long reels' AI editor
+# (editor_ai.py). Same generateContent surface as images above, with the answer
+# constrained by `responseSchema`, so what comes back parses or the call failed.
+# Thought summaries, if any, are parts marked `thought` and are skipped.
+
+
+async def generate_json(cred: Credentials, *, model: str, body: dict[str, Any],
+                        location: str | None = None,
+                        timeout: float = 300.0) -> tuple[Any, dict[str, Any]]:
+    """POST a generateContent body; return (parsed JSON answer, usageMetadata)."""
+    access = await token(cred)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        r = await client.post(
+            _endpoint(cred, model, "generateContent", location),
+            headers={**auth_headers(cred, access), "Content-Type": "application/json"},
+            json=body)
+    if r.status_code >= 300:
+        raise _explain(r, "the model refused the request", cred.kind)
+
+    payload = r.json()
+    usage = payload.get("usageMetadata") or {}
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        blocked = (payload.get("promptFeedback") or {}).get("blockReason")
+        raise GoogleError(f"the request was blocked: {blocked}" if blocked
+                          else "the model returned nothing")
+    first = candidates[0]
+    text = "".join(part.get("text", "")
+                   for part in (first.get("content") or {}).get("parts") or []
+                   if not part.get("thought"))
+    reason = first.get("finishReason") or ""
+    if not text.strip():
+        raise GoogleError(f"the model returned no answer ({reason or 'no reason given'})")
+    try:
+        return json.loads(text), usage
+    except ValueError:
+        raise GoogleError(f"the model's answer was not valid JSON ({reason})",
+                          hint=f"It began: {text[:200]}")

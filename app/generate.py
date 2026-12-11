@@ -25,6 +25,7 @@ from typing import Any, Callable
 import db as store
 import gcloud
 import library
+import longreel
 import secretbox
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -116,6 +117,10 @@ def _mark_pair(gen_id: str, *, used: bool, error: str = "") -> None:
     """
     row = _pair_of(gen_id)
     if row is None or not row["batch_id"]:
+        return
+    # A long reel uses one photo for every clip on purpose. Marking it used would
+    # take the person's face out of the next batch's "all unused" pool.
+    if longreel.is_longreel_batch(row["batch_id"]):
         return
     try:
         for kind_name, row_id in (("images", row["asset_id"]),

@@ -1,6 +1,6 @@
 # API reference
 
-78 routes. Everything a browser touches needs a **session cookie**; three
+91 routes. Everything a browser touches needs a **session cookie**; three
 callbacks need the **service token** instead and can reach nothing else.
 
 Base URL is `PUBLIC_BASE` — e.g. `https://your-domain/captions`.
@@ -79,6 +79,9 @@ curl -s -b "$JAR" -o reel-captioned.mp4 "$BASE/api/jobs/$JOB/download"
 | `PATCH /api/workspaces/{id}` | Rename |
 | `DELETE /api/workspaces/{id}` | Remove it and everything in it. Having none is a normal state |
 
+`PATCH /api/workspaces/{id}` also takes `caption_style`: the style new clips in
+that workspace are burned in. `null` is classic, and an unknown key is refused.
+
 ## Clips
 
 | | |
@@ -116,7 +119,10 @@ Answers `507` when there is not enough disk for the temp copy.
 | | |
 |---|---|
 | `GET /api/jobs/{id}/transcript` | The words the current render was built from, and whether they can be edited |
-| `POST /api/jobs/{id}/recaption` | `{words: [{text,start,end}]}` — re-burn from corrected words. Skips transcription, so it costs nothing at OpenAI |
+| `POST /api/jobs/{id}/recaption` | `{words?: [{text,start,end}], style?}` — re-burn from corrected words, or from the stored ones when `words` is left out (`409` if there are none), optionally in another style. Skips transcription, so it costs nothing at OpenAI |
+| `POST /api/jobs/restyle` | `{job_ids, style}` — up to 500 clips burned again in one style from their stored words, each through the same path as one re-render → `{queued, skipped}` |
+| `GET /api/caption-styles` | `{default, styles: [{key, name, blurb, …}]}` — the catalogue the picker shows, with each style's poster and preview video |
+| `GET /static/styles/{name}` | Those previews: a fixed list of names, cached for a day |
 
 `recaption` is deliberately more permissive than the ✎ button: it needs a
 *source*, not a stored transcript, so a script can caption an old clip by
@@ -198,6 +204,24 @@ Pairing is the *n*th image with the *n*th voice-over, oldest first, which is
 upload order. Uneven sides are reported rather than hidden: 40 images and 37
 lines makes 37 pairs and says "3 images left over". 500 pairs is the ceiling on
 one call.
+
+## Long reels
+
+| | |
+|---|---|
+| `POST /api/longreels/split` | `{text, max_chars?}` → `{segments, max_chars}` — a script cut into clip-sized lines at sentence ends, a long sentence at a comma or a space. `max_chars` defaults to 130, clamped to 40–400 |
+| `POST /api/longreels` | `{mode: "generate", photo_id, segments, editor, options, title?}` plus the generation settings a single clip takes (model, length, resolution, audio…): one clip per line, all from one photo. Or `{mode: "combine", job_ids, editor, options, title?}`: 2–30 finished clips joined. Either way → `{id, status}` |
+| `GET /api/longreels` | `?workspace_id&limit&offset` — newest first, with progress per clip and, for each refused clip, its line and the model's reason (`failed_parts`) |
+| `GET /api/longreels/{id}` | One reel, the same shape |
+| `GET /api/longreels/clips` | `?ids=` — what the combine dialog shows for each picked clip, its spoken line included |
+| `POST /api/longreels/{id}/retry` | Failed clips are made again; a reel whose clips are fine but whose cut failed is assembled again |
+| `POST /api/longreels/{id}/parts/{gen_id}` | `{text}` — a refused clip gets a new line, swapped into its own prompt, and only it is made again |
+| `POST /api/longreels/{id}/reassemble` | `{editor?, options?}` — the same clips cut again as a new clip, so two cuts can be compared |
+| `POST /api/longreels/{id}/cancel` | Clips not yet sent to the model are cancelled |
+| `DELETE /api/longreels/{id}` | The record goes. A finished reel is an ordinary clip and stays in Clips |
+
+`editor` is `rules` (free) or `gemini`. `options` takes `zoom`, `shorten_pauses`,
+`captions` and `pause_max`. A reel is at most 30 clips and 280 seconds.
 
 ## Google Cloud
 

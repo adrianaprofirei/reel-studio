@@ -1,22 +1,48 @@
 # Reel Studio
 
 **Generate short vertical videos with Google's Veo and Gemini models, caption
-them automatically, and collect the batch — from one web page.**
+them automatically in ten styles, and cut long podcast-style reels out of many
+clips — from one web page.**
 
 Drop a folder of clips on it and they come back with burned-in karaoke
-subtitles. Or skip the footage entirely: pair a library of images with a
-library of voice-over lines, hit Generate, and a few hundred finished,
-captioned reels arrive without you touching the tab again.
+subtitles. Pair a library of images with a library of voice-over lines, hit
+Generate, and a few hundred finished, captioned reels arrive without you
+touching the tab again. Or paste a ninety-second script: one photo becomes one
+speaker, every line becomes a clip, and the clips come back as a single reel,
+cut without the dead air between them and captioned.
 
 <p align="center">
   <img src="docs/img/karaoke-demo.gif" width="270" alt="Karaoke captions: three words on screen, the spoken one lit amber">
 </p>
 
 <p align="center"><sub>
-Montserrat ExtraBold, centred at the 3/4 mark, the word currently being spoken
-in amber. This clip is <a href="docs/img/make-demo.sh">generated from the real
-caption engine</a> against handwritten word timings — no footage from anywhere
-is in this repository.
+The classic style: Montserrat ExtraBold, centred at the 3/4 mark, the word
+currently being spoken in amber. This clip is <a href="docs/img/make-demo.sh">generated
+from the real caption engine</a> against handwritten word timings — no footage
+from anywhere is in this repository.
+</sub></p>
+
+<table>
+<tr>
+<td align="center"><img src="app/static/styles/classic.jpg" width="128" alt="Classic: bold caps, the spoken word in amber"><br><sub>Classic</sub></td>
+<td align="center"><img src="app/static/styles/box.jpg" width="128" alt="Highlight box: the spoken word on a violet box"><br><sub>Highlight box</sub></td>
+<td align="center"><img src="app/static/styles/punch.jpg" width="128" alt="One word: one big word at a time"><br><sub>One word</sub></td>
+<td align="center"><img src="app/static/styles/karaoke.jpg" width="128" alt="Karaoke: words fill with green as they are said"><br><sub>Karaoke</sub></td>
+<td align="center"><img src="app/static/styles/clean.jpg" width="128" alt="Clean: calm sentence case with a soft shadow"><br><sub>Clean</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="app/static/styles/subtitle.jpg" width="128" alt="Subtitle bar: white on a dark bar"><br><sub>Subtitle bar</sub></td>
+<td align="center"><img src="app/static/styles/neon.jpg" width="128" alt="Neon: tall glowing letters, the spoken word in pink"><br><sub>Neon</sub></td>
+<td align="center"><img src="app/static/styles/comic.jpg" width="128" alt="Comic: yellow comic lettering"><br><sub>Comic</sub></td>
+<td align="center"><img src="app/static/styles/serif.jpg" width="128" alt="Elegant: italic serif, the spoken word in gold"><br><sub>Elegant</sub></td>
+<td align="center"><img src="app/static/styles/reveal.jpg" width="128" alt="Build-up: words appear one by one"><br><sub>Build-up</sub></td>
+</tr>
+</table>
+
+<p align="center"><sub>
+The ten caption styles, exactly as the app's picker shows them: each preview is
+rendered by the same generator and libass, over a drawn backdrop
+(<a href="workflow/build-previews.sh">build-previews.sh</a>).
 </sub></p>
 
 ---
@@ -42,23 +68,48 @@ Two processes, split along a deliberate line.
       │   ZIP64, store-only          │                                  │
 ```
 
-`captions-api` owns everything physical: the files, ffmpeg, the font, the
-queue, the accounts, the Google calls. The n8n workflow owns the *thinking*:
+`captions-api` owns everything physical: the files, ffmpeg, the fonts, the
+queues, the accounts, the Google calls. The n8n workflow owns the *thinking*:
 which model transcribes, and what the captions look like. Seven nodes.
 
 **Video never enters n8n.** Only a small mp3 and a few KB of subtitle text
 cross that boundary. n8n persists binary data through its execution store, so
 pushing 8 MB reels through it would write every clip into the database on the
-way past, for no benefit at all. The split also means caption styling is edited in a browser — change a
-number in a Code node, hit re-render, done — with no rebuild and no restart.
+way past, for no benefit at all. The split also means caption styling is
+edited in a browser — change a number in a Code node, hit re-render, done —
+with no rebuild and no restart.
+
+### A long reel goes through that path twice
+
+```
+ script ─► lines ─► one clip per line, one photo, through the ordinary generation queue
+                                      │
+ each clip brought to 720×1280, 24 fps and the same loudness, then joined ─► raw cut
+                                      │
+ raw cut ─► n8n + Whisper ─► words              (/burn intercepted: nothing is burned)
+                                      │
+ editor: rules (free) or Gemini (watches the cut) ─► ranges to keep, checked
+                                      │
+ each range cut frame-exact with PCM audio, joined by stream copy, one AAC encode
+                                      │
+ words moved onto the new timeline ─► n8n again, Whisper skipped ─► burned in its style
+```
+
+The result is an ordinary clip: its transcript can be corrected, its style
+changed, and it downloads like any other. **Combine selected** in Clips runs
+the same pipeline on clips that already exist.
 
 ---
 
 ## What it does
 
 **Captioning**
-- Whisper (`whisper-1`, `verbose_json`, word-level timestamps) → karaoke ASS →
+- Whisper (`whisper-1`, `verbose_json`, word-level timestamps) → ASS →
   ffmpeg/libass burn-in. Language auto-detected per clip.
+- **Ten styles** — Classic, Highlight box, One word, Karaoke, Clean, Subtitle
+  bar, Neon, Comic, Elegant and Build-up — with a default per workspace and a
+  picker that plays each one. Restyling a hundred finished clips is free: they
+  are burned again from their stored words, with no second transcription.
 - Geometry expressed as *fractions of the frame*, so a 720×1280 upload and a
   1080×1920 one render proportionally identically. Rotation metadata resolved
   at probe time.
@@ -66,8 +117,22 @@ number in a Code node, hit re-render, done — with no rebuild and no restart.
   the exact word array it was built from, so a misheard word is fixed in the
   page and re-burned — no second transcription, no cost. A word can be
   corrected, split in two or deleted; every other word keeps its timing.
-- Re-rendering also picks up style changes, so an edit to the Code node reaches
-  clips rendered yesterday.
+
+**Long reels**
+- Paste a script, pick one photo and a model. The script is cut into
+  clip-sized lines at sentence ends, every line becomes a clip of the same
+  speaker, and once the last one lands the reel is cut and captioned on its
+  own — a minute and a half of podcast-style talking head from a dozen
+  8–10 s clips.
+- **Two editors on one engine.** *Rules* (free) trims every clip to its words
+  and shortens long pauses. *Gemini* watches the raw cut and also drops the
+  takes where the voice changes, a sentence is cut off, a line repeats or the
+  language slips — a few cents a reel, billed to the user's own Google project.
+  **Re-cut** makes a second version from the same clips with the other editor,
+  so the two can be compared side by side.
+- An optional alternating zoom at every cut hides the jump.
+- **A refused clip gets a new line, not a retry.** Its line can be rewritten
+  and only that clip is made again; the rest of the reel is kept.
 
 **Generation**
 - **Veo 3 / 3.1 / Fast / Lite** through `predictLongRunning`, and **Gemini
@@ -83,7 +148,8 @@ number in a Code node, hit re-render, done — with no rebuild and no restart.
 - **Per-user Google credentials.** Everyone links their own GCP project and
   bills to it. Either an ADC login file or a service account key; both are
   sealed with AES-GCM, bound to the user id, and never returned by the API.
-- Cost is shown next to the button *before* the click, for the whole batch.
+- Every model card carries its list price, so the cost of a choice is visible
+  before the click.
 
 **Batches**
 - Pair the *n*th image with the *n*th voice-over, render one prompt template per
@@ -99,6 +165,11 @@ number in a Code node, hit re-render, done — with no rebuild and no restart.
   palette, keyboard shortcuts, live counters and ETAs, paging, filtering,
   search, thumbnails for every clip, shift-click range selection, and
   a single-file ZIP64 download of an entire batch.
+- An interface redesigned in December 2026 around one design system: what you
+  are making comes first and the live feed sits underneath it; AA contrast,
+  visible focus, status never shown by colour alone, previews that play only
+  on hover, and reduced motion respected. A headless browser drives and
+  photographs every screen at desktop and phone size.
 
 ---
 
@@ -131,14 +202,64 @@ The cost is disk, not RAM: pages are dropped from the cache as they are
 written, which took one 540 MB zip from walking the container to its 900 MB cap
 down to a 44 MB steady state.
 
+**A long reel is cut from what was said, not from what was written.** The
+script says what should be heard; Whisper says what was heard, and when. Every
+generated clip carries dead air at both ends, so the free editor keeps each one
+from 0.12 s before its first word to 0.20 s after its last, shortens any
+silence longer than 0.55 s to about a quarter of a second, and never cuts inside
+a word.
+
+**Gemini edits, but never has the last word.** The AI editor watches a small
+proxy of the raw cut, sound included, next to the lines that were meant to be
+said, the word timings and the free editor's draft, and answers through a JSON
+schema: what to keep, and what it noticed. None of it is trusted. Ranges are
+clamped to the reel, overlaps merged, any edge that lands inside a word moved
+out so the whole word stays — and anything unusable falls back to the free cut,
+with a note on the reel saying why.
+
+**Every piece frame-exact, PCM in between, one AAC encode at the end.** AAC
+works in 1024-sample frames with encoder priming, so joining dozens of AAC
+pieces nudges the sound against the picture at every join. Each kept range is
+rendered as its own short piece with uncompressed audio, the pieces are joined
+by stream copy, and only the final pass encodes AAC. Piece by piece, rather than
+one filtergraph that splits the input, also keeps memory flat inside a 900 MB
+container. `test-longreel-media.py` holds the line: beeps and white flashes
+planted at known moments must still coincide — and sit where the remapped words
+say — after the cut, the join and the encode.
+
+**The second pass skips Whisper.** After the cut the words are moved onto the
+new timeline and sent back through the path the transcript editor uses, so the
+reel is captioned without a second transcription, and its words can be
+corrected and re-burned like any clip's.
+
+**A refused line is rewritten, not retried.** Veo's filters refuse some
+sentences every time — "prominent individuals" for a line that names nobody —
+and a retry sends the same words. Each refused clip is listed on the reel with
+its line and the model's reason; the rewritten line replaces the old one inside
+that clip's own prompt, and only that clip is made again, so a dozen finished
+clips are not thrown away over one.
+
+**Styles are data, and the original look is pinned.** The ten styles are one
+base plus each preset's changes, inside the same generator, so n8n applies them
+and a change of style is a free re-render from stored words. The classic preset
+must reproduce the pre-styles output byte for byte against a golden file — the
+guard that adding nine looks moved no existing caption.
+
 **Caption geometry is fractional and the ASS header declares the real frame
 size.** One set of numbers, every resolution. The margin is 24.5% up from the
 bottom, which is both the aesthetic 3/4 mark and clear of the ~380px of
 Instagram/TikTok chrome — handle, caption, music ticker, button rail.
 
-**The font is a static ExtraBold TTF, never the variable one.** libass renders
-a variable font at its default instance, so a variable Montserrat silently
-gives you Regular weight and nothing errors.
+**Fonts are static TTFs, checked by name, and measured the way libass measures
+them.** libass renders a variable font at its default instance, so a variable
+Montserrat silently gives you Regular weight and nothing errors — every face
+here is a static TTF. libass also substitutes a family it cannot find, just as
+silently, so the image build lists all seven by their exact family names and
+fails if fontconfig is missing one. And libass sizes a face so that its Windows
+ascent plus descent equal the font size, not its em: the line-fitting that
+keeps a long word on screen uses each font's widths per *that* unit, with wide
+letters weighted above narrow ones, or a word in Anton or Bebas Neue would run
+off the edge.
 
 **The webhook is treated as hostile.** It is publicly reachable, so every
 sidecar URL the workflow calls is built from a hardcoded host plus a job id,
@@ -171,8 +292,8 @@ seconds, so retryable statuses back off — 8s, 16s, 32s, 64s, 120s — instead 
 turning an ordinary rate limit into fifteen dead pictures.
 
 **Prices live in `app/models.json`, not in code.** Correcting Google's price
-list is an edit and a restart, and the same file drives both the picker cards
-and the estimate shown before spending.
+list is an edit and a restart, and the same file prints the price on every
+model card.
 
 ---
 
@@ -182,16 +303,18 @@ and the estimate shown before spending.
 |---|---|
 | API | Python 3.12, FastAPI, uvicorn, one worker |
 | Storage | SQLite in WAL mode, one file. No ORM |
-| Media | ffmpeg 7.1.5 + libass, `-threads 1`, `nice -n 10` |
+| Media | ffmpeg 7.1.6 + libass, `-threads 1`, `nice -n 10` |
 | Front end | **Vanilla JS and CSS. No framework, no bundler, no build step** — two `<script>` tags |
 | Orchestration | n8n (7-node workflow, imported as JSON) |
 | Transcription | OpenAI `whisper-1` |
 | Generation | Google Vertex AI — Veo 3.x, Gemini Omni Flash, Gemini image models |
+| AI editing | `gemini-3-flash-preview` on Vertex AI at `global`, answering through a JSON schema |
+| Fonts | Seven static OFL faces, each checked by name when the image is built |
 | Deploy | Docker Compose, nginx reverse proxy, one container |
 | Secrets | AES-GCM (`cryptography`), scrypt passwords, hashed session tokens |
 
-~12,500 lines: 5,600 Python, 4,700 front end, the rest workflow and tests.
-The only runtime dependencies are eight pinned pip packages and ffmpeg.
+~19,000 lines: 7,700 Python, 6,700 front end, 1,100 workflow and 3,600 of
+tests. The only runtime dependencies are eight pinned pip packages and ffmpeg.
 
 ---
 
@@ -234,56 +357,51 @@ On one 2 vCPU / 3.7 GiB VPS, which is also running the n8n instance:
 | Burn-in | ~9s per 720×1280 clip, ~14s at 1080×1920 — roughly 1.5× realtime |
 | n8n execution | 3.8s average, 11s worst — flat regardless of queue depth |
 | A 300-clip batch | 45–70 minutes of rendering, ~$0.30 of Whisper, ~2.4 GB of disk |
-| Concurrency | 1 render, 1 zip, 4 generations per user, 2 image calls per user |
+| A long reel's AI edit | 2.6¢ on average and 4.7¢ at most, over the first four reels Gemini cut |
+| Concurrency | 1 encode at a time (renders and long-reel assembly share one lock), 1 zip, 4 generations per user, 2 image calls per user |
 | Container | capped at 900 MB and 1.0 CPU, so a runaway ffmpeg is the container's problem and not the host's |
 
 Generation cost is the dominant term by three orders of magnitude — roughly
 $0.40 per 8-second clip on Veo 3.1 Lite against $0.001 to caption it. That
-asymmetry is why the estimate is rendered next to the button and why the
-catalogue is data.
+asymmetry is why every model card carries its price and why the catalogue is
+data.
 
 ---
 
 ## Tests
 
 No CI, because the media path needs ffmpeg, a live server and real network.
-Every suite is runnable and every one passes:
+Every suite is runnable, every one passes, and the command for each is in its
+first lines.
 
-```bash
-# 36 checks on caption timing, grouping, ASS escaping, geometry and fallbacks
-docker run --rm -v "$PWD:/w" -w /w --entrypoint node \
-  docker.n8n.io/n8nio/n8n:2.31.7 workflow/test-ass.js
-
-# 111 checks on templates, pairing, batch statuses, paging, endpoint resolution
-docker run --rm -v "$PWD:/w" -w /w --entrypoint python \
-  captions-api:latest /w/test-units.py
-
-# the scheduler: old FIFO against round-robin on real workloads, no Vertex calls
-docker run --rm -v "$PWD:/w" -w /w -e DATA_DIR=/tmp/s --entrypoint python \
-  captions-api:latest /w/test-scheduler.py
-
-# 17 checks driving the shipped scheduler against a temporary database
-docker run --rm -v "$PWD:/w" -w /w -e DATA_DIR=/tmp/l --entrypoint python \
-  captions-api:latest /w/test-scheduler-live.py
-
-./test-access.sh    # 85 checks — 72 attempts to reach another account's data, all refused
-./test-batch.sh     # 35 checks on the batch pipeline against a live server, spends nothing
-./test-e2e.sh       # upload → transcribe → burn → download, writes real frames
-```
+| Suite | What it proves | Spends |
+|---|---|---|
+| `workflow/test-ass.js` | 52 checks: caption timing, grouping, ASS escaping, geometry at two resolutions, fallbacks, and every style — classic byte-identical to its golden file | nothing |
+| `test-units.py` | 171 checks: templates, pairing, batch statuses, paging, endpoint resolution, long reels and the style catalogue | nothing |
+| `test-scheduler.py` | the old FIFO against round-robin on real workloads | nothing |
+| `test-scheduler-live.py` | 17 checks driving the shipped scheduler against a temporary database | nothing |
+| `test-longreel-media.py` | the long-reel renderer on synthetic clips: beeps and flashes stay together, where the remapped words say, through cut, join and encode | nothing, no network |
+| `test-longreel-pipeline.py` | long reels end to end against a private copy of the app, beside a stand-in for the n8n workflow that "hears" beeps as words | nothing, no network |
+| `ui-check/run.sh` | every screen driven and photographed by a headless browser at desktop and phone size, against a seeded private copy | nothing, no network |
+| `test-access.sh` | nearly a hundred checks that one account cannot reach another's data | nothing |
+| `test-batch.sh` | 35 checks on the batch pipeline against a live server | nothing |
+| `test-e2e.sh` | upload → transcribe → burn → download, writes real frames | about a cent of Whisper |
+| `test-longreel-live.sh` | a long reel through nginx, the real workflow and real Whisper, from a speech synthesiser's voice | about a cent of Whisper |
 
 Two of those are worth a sentence. `test-access.sh` creates its own admin and
-its own member, then makes 72 attempts to read the other's workspaces, jobs,
-library, zips, templates and batches — including as an admin, and including
-with the service token — asserts every one is refused, checks the 9 things each
-account *should* be able to do still work, and deletes both accounts on the way
-out. It needs no password of yours. `test-batch.sh` links a *deliberately broken* Google credential to a
-throwaway account, so it drives template → pairing → queue → workers → failure
-bookkeeping → retry → sweeper without a single billable call reaching Vertex.
+its own member, then tries to read the other's workspaces, jobs, library, zips,
+templates, batches and long reels — including as an admin, and including with
+the service token — asserts every attempt is refused, checks that what each
+account *should* be able to do still works, and deletes both accounts on the
+way out. It needs no password of yours. `test-batch.sh` links a *deliberately
+broken* Google credential to a throwaway account, so it drives template →
+pairing → queue → workers → failure bookkeeping → retry → sweeper without a
+single billable call reaching Vertex.
 
 The re-render path is asserted rather than trusted: re-rendering an *unedited*
-transcript must reproduce the ASS byte for byte. If that check ever fails,
-re-rendering has quietly become a second implementation of the caption
-generator.
+transcript must reproduce the ASS byte for byte, in every style. If that check
+ever fails, re-rendering has quietly become a second implementation of the
+caption generator.
 
 ---
 
@@ -298,6 +416,9 @@ app/                    the service — FastAPI, one container
   generate.py           the video queue — round-robin scheduler, poller, sweeper, resume
   images.py             the image queue — one worker, backoff on 429
   batches.py            pairing, batch creation, progress
+  longreel.py           long reels — splitting, the free editor, cut checks, word remapping, assembly
+  editor_ai.py          the Gemini editor — prompt, schema, proxy, cost
+  caption_styles.py     the style catalogue the picker shows
   prompts.py            the prompt template and its {{Voice-over}} substitution
   library.py            images and voice-overs — statuses, filters, counters
   media.py              the only module that shells out to ffmpeg
@@ -305,16 +426,21 @@ app/                    the service — FastAPI, one container
   manage.py             CLI administration, for the first account
   models.json           the model catalogue: ids, prices, options, which surface
   static/               the whole front end. No build step
+    styles/             the picker's previews, rendered by workflow/build-previews.sh
 
 workflow/
-  ass-generator.js      ← ALL caption styling lives here
-  test-ass.js           36 checks on timing, grouping, escaping, geometry
+  ass-generator.js      ← ALL caption styling lives here: the base and the ten presets
+  test-ass.js           52 checks, every style included
+  classic-golden.ass    the original look, byte for byte
   build-workflow.py     embeds the generator verbatim into the workflow JSON
   reel-captions.json    import this into n8n
+  build-previews.sh     draws the picker's previews with the real generator
+  preview-ass.js        their sample line · preview-bg.jpg, their drawn backdrop
 
-fonts/                  Montserrat ExtraBold, static TTF (OFL)
+fonts/                  seven static TTFs (OFL), credited in fonts/README.md
+ui-check/               the headless-browser check of every screen
 docs/                   everything below, plus the demo and how it is rebuilt
-Dockerfile              python:3.12-slim + ffmpeg + the font, asserted at build
+Dockerfile              python:3.12-slim + ffmpeg + the fonts, each asserted at build
 docker-compose.yml      cpu and memory caps live here
 nginx-captions.conf     the location blocks · apply-nginx.sh applies them safely
 manage.sh               ./manage.sh create-admin …
@@ -334,12 +460,12 @@ being renamed under a running deployment.
 
 | | |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | The two processes, four queues, state machines and schema |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | The two processes, the queues, state machines and schema |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Install from a bare box, and every way it fails |
 | [GOOGLE-CLOUD.md](docs/GOOGLE-CLOUD.md) | Linking an account, ADC vs service account, the two Vertex surfaces, cost |
-| [CAPTIONS.md](docs/CAPTIONS.md) | The style block, the geometry, the editor |
+| [CAPTIONS.md](docs/CAPTIONS.md) | The ten styles, the geometry, the editor |
 | [SECURITY.md](docs/SECURITY.md) | Auth model, workspace isolation, crypto, the hostile-webhook rules |
-| [API.md](docs/API.md) | All 78 endpoints |
+| [API.md](docs/API.md) | All 91 endpoints |
 | [SCALING.md](docs/SCALING.md) | What breaks first, and what to change to add models, languages, workers or a second box |
 
 ---
@@ -351,11 +477,18 @@ Honest about what has and has not been exercised:
 - **Verified end to end** — upload, probe, transcribe, ASS build, burn, poster,
   download, zip; the transcript editor (a word corrected, one split in two, one
   deleted, all three burned into the frames, with no second Whisper call);
-  workspace isolation; the batch pipeline's bookkeeping, retry and resume.
-- **In daily production use** — over 17,000 generated clips finished since
-  August 2026, in 176 batches and up to 1,164 in a single day, by three people
+  workspace isolation; the batch pipeline's bookkeeping, retry and resume; long
+  reels from a script and from existing clips, with both editors; rewriting a
+  refused line in a real reel.
+- **In daily production use** — over 21,000 generated clips finished since
+  August 2026, in 220 batches and up to 1,164 in a single day, by three people
   working at the same time; endpoint and region resolution for every model in
-  the catalogue.
+  the catalogue. Long reels since December: five so far, 8 clips and 57 s on
+  average and up to 13 clips and 94 s, four of them cut by Gemini.
+- **Live, but not yet chosen for a real clip** — the nine new caption styles,
+  since 10 December 2026. They pass the generator suite at two resolutions and
+  their previews are real libass renders, but every production clip so far is
+  still in the classic look.
 - **Not yet exercised** — two of the four Omni Flash durations (4 s and 6 s);
   8 s and 10 s carry all of the volume. The API accepts durations as free-form
   strings and the model only rejects a bad one at generation time.
@@ -364,5 +497,7 @@ Honest about what has and has not been exercised:
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). Montserrat is included under the SIL Open Font
-Licence 1.1; see [fonts/OFL.txt](fonts/OFL.txt).
+MIT — see [LICENSE](LICENSE). The seven caption faces in `fonts/` — Montserrat,
+Poppins, Bebas Neue, Bangers, Playfair Display and Anton — are under the SIL
+Open Font Licence 1.1; see [fonts/OFL.txt](fonts/OFL.txt) and the credits in
+[fonts/README.md](fonts/README.md).

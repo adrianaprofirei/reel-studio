@@ -47,7 +47,7 @@ for email in sys.argv[1:]:
         if path:
             try: os.unlink(path)
             except OSError: pass          # fixtures point at files that never existed
-    for table in ("jobs", "generations", "library_assets", "library_texts"):
+    for table in ("jobs", "generations", "library_assets", "library_texts", "longreels"):
         db.execute(f"DELETE FROM {table} WHERE {MINE}", (uid, uid))
     db.execute("DELETE FROM google_accounts WHERE user_id=?", (uid,))
     db.execute("DELETE FROM workspaces WHERE owner_id=?", (uid,))
@@ -139,6 +139,22 @@ GUARD
 )
 echo "  admin photo/text/gen: $A_PHOTO / $A_TEXT / $A_GEN"
 
+# A finished long reel of the admin's, made of the guarded clip, to guard too.
+A_LR=$(docker exec -i captions-api python - "$A_WS" "$CLIP" <<'GUARD'
+import json, sqlite3, secrets, sys, time
+db = sqlite3.connect('/data/jobs.db', timeout=10)
+lid = secrets.token_hex(8); now = time.time()
+db.execute("INSERT INTO longreels (id, workspace_id, user_id, title, kind, parts, status,"
+           " job_id, notes, created_at, updated_at)"
+           " VALUES (?,?,?,?, 'combine', ?, 'done', ?, ?, ?, ?)",
+           (lid, sys.argv[1], "x", "guarded reel",
+            json.dumps([{"id": sys.argv[2], "text": "guarded line"}] * 2), sys.argv[2],
+            json.dumps(["guarded note"]), now, now))
+db.commit(); print(lid)
+GUARD
+)
+echo "  admin long reel:  $A_LR"
+
 echo
 echo "── a member must not reach a workspace they do not own ────────────────"
 check "read the clip by id"          404 "$(code -b "$BJ" "$BASE/api/jobs/$CLIP")"
@@ -183,6 +199,15 @@ check "read a generation"            404 "$(code -b "$BJ" "$BASE/api/generations
 check "list its generations"         404 "$(code -b "$BJ" "$BASE/api/generations?workspace_id=$A_WS")"
 check "retry a generation"           404 "$(code -X POST -b "$BJ" "$BASE/api/generations/$A_GEN/retry")"
 check "delete a generation"          404 "$(code -X DELETE -b "$BJ" "$BASE/api/generations/$A_GEN")"
+check "read its long reel"           404 "$(code -b "$BJ" "$BASE/api/longreels/$A_LR")"
+check "list its long reels"          404 "$(code -b "$BJ" "$BASE/api/longreels?workspace_id=$A_WS")"
+check "retry its long reel"          404 "$(code -X POST -b "$BJ" "$BASE/api/longreels/$A_LR/retry")"
+check "re-cut its long reel"         404 "$(code -X POST -b "$BJ" -H 'Content-Type: application/json' -d '{}' "$BASE/api/longreels/$A_LR/reassemble")"
+check "cancel its long reel"         404 "$(code -X POST -b "$BJ" "$BASE/api/longreels/$A_LR/cancel")"
+check "delete its long reel"         404 "$(code -X DELETE -b "$BJ" "$BASE/api/longreels/$A_LR")"
+check "make a long reel in it"       404 "$(code -X POST -b "$BJ" -H 'Content-Type: application/json' -d "{\"workspace_id\":\"$A_WS\",\"mode\":\"combine\",\"job_ids\":[\"$CLIP\",\"$CLIP\"]}" "$BASE/api/longreels")"
+check "combine its clips into mine"  404 "$(code -X POST -b "$BJ" -H 'Content-Type: application/json' -d "{\"workspace_id\":\"$B_WS\",\"mode\":\"combine\",\"job_ids\":[\"$CLIP\",\"$CLIP\"]}" "$BASE/api/longreels")"
+check "describe its clips"           "hidden" "$(curl "${R[@]}" -b "$BJ" "$BASE/api/longreels/clips?ids=$CLIP" | grep -q "$CLIP" && echo LEAKED || echo hidden)"
 
 echo
 echo "── an ADMIN must not reach it either ──────────────────────────────────"
@@ -194,6 +219,7 @@ check "admin deletes it"             404 "$(code -X DELETE -b "$AJ" "$BASE/api/w
 # A transcript is the spoken content of somebody's clip in plain text — the one
 # thing here that reads as harmless and is not.
 check "admin reads a member's words" 404 "$(code -b "$AJ" "$BASE/api/jobs/$B_CLIP/transcript")"
+check "admin lists their long reels" 404 "$(code -b "$AJ" "$BASE/api/longreels?workspace_id=$B_WS")"
 check "admin rewrites their captions" 404 "$(code -X POST -b "$AJ" -H 'Content-Type: application/json' -d '{"words":[{"text":"x","start":0,"end":1}]}' "$BASE/api/jobs/$B_CLIP/recaption")"
 
 echo
@@ -234,6 +260,8 @@ check "cannot rewrite the template"  401 "$(code -X PUT "${SVC[@]}" -H 'Content-
 check "cannot start a batch"         401 "$(code -X POST "${SVC[@]}" -H 'Content-Type: application/json' -d '{}' "$BASE/api/batches")"
 check "cannot list voice-overs"      401 "$(code "${SVC[@]}" "$BASE/api/library/voiceovers")"
 check "cannot queue images"          401 "$(code -X POST "${SVC[@]}" -H 'Content-Type: application/json' -d '{}' "$BASE/api/images")"
+check "cannot make a long reel"      401 "$(code -X POST "${SVC[@]}" -H 'Content-Type: application/json' -d '{}' "$BASE/api/longreels")"
+check "cannot list long reels"       401 "$(code "${SVC[@]}" "$BASE/api/longreels")"
 check "cannot rewrite captions"      401 "$(code -X POST "${SVC[@]}" -H 'Content-Type: application/json' -d '{"words":[{"text":"x","start":0,"end":1}]}' "$BASE/api/jobs/$CLIP/recaption")"
 refute "IS accepted on the callbacks" 401 "$(code "${SVC[@]}" "$BASE/api/jobs/$CLIP/audio")"
 check "a session cannot drive burn"  401 "$(code -X POST -b "$AJ" -H 'Content-Type: application/json' -d '{"ass":"[Events]"}' "$BASE/api/jobs/$CLIP/burn")"
@@ -242,6 +270,8 @@ echo
 echo "── owning your own works normally ─────────────────────────────────────"
 check "own list"                     200 "$(code -b "$BJ" "$BASE/api/jobs?workspace_id=$B_WS")"
 check "own stats"                    200 "$(code -b "$BJ" "$BASE/api/stats?workspace_id=$B_WS")"
+check "own long reels"               200 "$(code -b "$BJ" "$BASE/api/longreels?workspace_id=$B_WS")"
+check "admin reads own long reel"    200 "$(code -b "$AJ" "$BASE/api/longreels/$A_LR")"
 check "make another workspace"       200 "$(code -X POST -b "$BJ" -H 'Content-Type: application/json' -d '{"name":"Second"}' "$BASE/api/workspaces")"
 check "rename own"                   200 "$(code -X PATCH -b "$BJ" -H 'Content-Type: application/json' -d '{"name":"Renamed"}' "$BASE/api/workspaces/$B_WS")"
 check "delete one of two"            200 "$(code -X DELETE -b "$BJ" "$BASE/api/workspaces/$B_WS")"

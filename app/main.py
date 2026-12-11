@@ -45,11 +45,13 @@ from starlette.background import BackgroundTask
 
 import auth
 import batches
+import caption_styles
 import db as store
 import gcloud
 import generate
 import images
 import library
+import longreel
 import media
 import prompts
 import secretbox
@@ -71,7 +73,8 @@ MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
 ALLOWED_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 MAX_IMAGE_BYTES = int(os.environ.get("MAX_IMAGE_MB", "20")) * 1024 * 1024
 JOB_ID_RE = re.compile(r"\A[0-9a-f]{16}\Z")
-BUSY = ("uploading", "preparing", "queued", "transcribing", "queued_render", "rendering")
+BUSY = ("uploading", "preparing", "queued", "transcribing", "queued_render", "rendering",
+        "combining", "editing")
 
 RENDER_QUEUE: asyncio.Queue[str]
 
@@ -200,8 +203,9 @@ def _insert_job(*, path: Path, filename: str, workspace_id: str, user_id: str,
     now = time.time()
     store.db().execute(
         "INSERT INTO jobs (id, filename, workspace_id, user_id, src_path, status, "
-        "created_at, updated_at) VALUES (?,?,?,?,?, 'uploading', ?,?)",
-        (job_id, filename, workspace_id, user_id, str(target), now, now))
+        "caption_style, created_at, updated_at) VALUES (?,?,?,?,?, 'uploading', "
+        "(SELECT caption_style FROM workspaces WHERE id=?), ?,?)",
+        (job_id, filename, workspace_id, user_id, str(target), workspace_id, now, now))
     store.db().commit()
 
     if auto_caption:
@@ -266,6 +270,7 @@ async def _prepare(job_id: str) -> None:
     error = await _to_n8n({
         "job_id": job_id, "filename": row["filename"],
         "width": meta["width"], "height": meta["height"], "duration": meta["duration"],
+        "style": caption_styles.clean(row["caption_style"]),
         "audio_url": f"{INTERNAL_BASE}/api/jobs/{job_id}/audio",
         "burn_url": f"{INTERNAL_BASE}/api/jobs/{job_id}/burn",
         "fail_url": f"{INTERNAL_BASE}/api/jobs/{job_id}/fail",
@@ -292,7 +297,8 @@ async def _render_worker() -> None:
             _set(job_id, status="rendering")
             started = time.time()
             try:
-                await media.burn(src, ass, out_path, row["acodec"])
+                async with media.ENCODE_LOCK:
+                    await media.burn(src, ass, out_path, row["acodec"])
             except Exception as exc:  # noqa: BLE001
                 out_path.unlink(missing_ok=True)
                 _set(job_id, status="failed", error=str(exc)[:1000])
@@ -369,6 +375,7 @@ async def _purge_loop() -> None:
                 _drop_files(row)
                 store.db().execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
             store.db().commit()
+            longreel.purge(cutoff)
         except Exception as exc:  # noqa: BLE001 — never let cleanup kill the app
             print(f"[purge] {exc}", flush=True)
         await asyncio.sleep(3600)
@@ -404,6 +411,13 @@ async def lifespan(app: FastAPI):
 
     generate.set_job_factory(_insert_job)
     generate.resume_on_boot()
+    longreel.QUEUE = asyncio.Queue()
+    longreel.wire(set_job=_set, raw_job=_raw_job, prepare=_prepare, to_n8n=_to_n8n,
+                  poster_only=_poster_only, clean_words=_clean_words,
+                  drop_files=_drop_files, in_dir=IN_DIR, work_dir=WORK_DIR,
+                  data_dir=DATA_DIR, internal_base=INTERNAL_BASE,
+                  retention_hours=RETENTION_HOURS)
+    longreel.recover_on_boot()
     images.set_asset_factory(_insert_asset)
     images.resume_on_boot()
 
@@ -414,6 +428,8 @@ async def lifespan(app: FastAPI):
              asyncio.create_task(generate.sweeper()),
              asyncio.create_task(images.worker()),
              asyncio.create_task(images.sweeper()),
+             asyncio.create_task(longreel.worker()),
+             asyncio.create_task(longreel.reconcile_loop()),
              asyncio.create_task(_backfill_posters())]
     if not secretbox.available():
         print("[warn] CAPTIONS_SECRET_KEY is unset — Google accounts cannot be linked",
@@ -468,6 +484,23 @@ async def static_file(name: str):
         raise HTTPException(status_code=404, detail="not found")
     return FileResponse(STATIC_DIR / name, media_type=allowed[name],
                         headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/static/styles/{name}")
+async def style_preview(name: str):
+    """The caption-style previews (workflow/build-previews.sh makes them)."""
+    key, _, ext = name.partition(".")
+    if key not in caption_styles.KEYS or ext not in ("jpg", "mp4"):
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(STATIC_DIR / "styles" / name,
+                        media_type="image/jpeg" if ext == "jpg" else "video/mp4",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/caption-styles")
+async def caption_style_list(user: sqlite3.Row = Depends(auth.current_user)):
+    return {"default": caption_styles.DEFAULT,
+            "styles": caption_styles.listing(STATIC_DIR)}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -637,10 +670,19 @@ async def rename_workspace(ws_id: str, payload: dict = Body(...),
                            user: sqlite3.Row = Depends(auth.current_user)):
     if store.owned_workspace(user, ws_id) is None:
         raise HTTPException(status_code=404, detail="no such workspace")
-    name = str(payload.get("name", "")).strip()[:60]
-    if not name:
-        raise HTTPException(status_code=400, detail="give it a name")
-    store.db().execute("UPDATE workspaces SET name=? WHERE id=?", (name, ws_id))
+    sets: dict[str, str] = {}
+    if "name" in payload or "caption_style" not in payload:
+        name = str(payload.get("name", "")).strip()[:60]
+        if not name:
+            raise HTTPException(status_code=400, detail="give it a name")
+        sets["name"] = name
+    if "caption_style" in payload:
+        # The style new clips here get. Clips already made keep theirs.
+        if payload["caption_style"] not in caption_styles.KEYS:
+            raise HTTPException(status_code=400, detail="unknown caption style")
+        sets["caption_style"] = payload["caption_style"]
+    store.db().execute(f"UPDATE workspaces SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?",
+                       (*sets.values(), ws_id))
     store.db().commit()
     return {"ok": True}
 
@@ -839,7 +881,8 @@ async def get_transcript(job_id: str, user: sqlite3.Row = Depends(auth.current_u
 @app.post("/api/jobs/{job_id}/recaption")
 async def recaption(job_id: str, payload: dict = Body(...),
                     user: sqlite3.Row = Depends(auth.current_user)):
-    """Re-burn this clip from a corrected transcript. No transcription, no cost."""
+    """Re-burn this clip from a corrected transcript, or in another caption
+    style (`style`, with or without `words`). No transcription, no cost."""
     row = store.job_for_user(job_id, user)
     if row is None:
         raise HTTPException(status_code=404, detail="no such job")
@@ -851,18 +894,28 @@ async def recaption(job_id: str, payload: dict = Body(...),
             "error": "the original clip is gone, so it cannot be rendered again",
             "hint": f"Sources are deleted after {RETENTION_HOURS:.0f} hours. "
                     "Upload it again to caption it fresh."})
+    style = payload.get("style")
+    if style is not None and style not in caption_styles.KEYS:
+        raise HTTPException(status_code=400, detail="unknown caption style")
+    edited = "words" in payload
+    if not edited and not row["words"]:
+        raise HTTPException(status_code=409, detail="this clip has no captions to restyle yet")
     try:
-        words = _clean_words(payload.get("words"))
+        words = _clean_words(payload["words"] if edited else json.loads(row["words"]))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     was = {"status": row["status"], "error": row["error"],
-           "downloaded_at": row["downloaded_at"]}
-    _set(job_id, words=json.dumps(words, ensure_ascii=False), edited_at=time.time(),
-         status="queued", error=None,
-         # The mp4 they collected is about to stop being what is on the server,
-         # so "✓ got it" would be a lie. Back to ready.
-         downloaded_at=None)
+           "downloaded_at": row["downloaded_at"], "caption_style": row["caption_style"]}
+    changes: dict[str, Any] = {"status": "queued", "error": None,
+                               # The mp4 they collected is about to stop being what
+                               # is on the server, so "✓ got it" would be a lie.
+                               "downloaded_at": None}
+    if edited:
+        changes.update(words=json.dumps(words, ensure_ascii=False), edited_at=time.time())
+    if style:
+        changes["caption_style"] = style
+    _set(job_id, **changes)
 
     # No audio_url: the mp3 was deleted the moment the first render succeeded,
     # and the whole point of this path is that it is never needed again.
@@ -870,6 +923,7 @@ async def recaption(job_id: str, payload: dict = Body(...),
         "job_id": job_id, "filename": row["filename"],
         "width": row["width"], "height": row["height"], "duration": row["duration"],
         "words": words,
+        "style": caption_styles.clean(style or row["caption_style"]),
         "burn_url": f"{INTERNAL_BASE}/api/jobs/{job_id}/burn",
         "fail_url": f"{INTERNAL_BASE}/api/jobs/{job_id}/fail",
     })
@@ -884,6 +938,35 @@ async def recaption(job_id: str, payload: dict = Body(...),
             "hint": "Your edits were kept. Check that the Reel Captions workflow "
                     "is active in n8n, then try again."})
     return {"job_id": job_id, "status": "queued", "word_count": len(words)}
+
+
+@app.post("/api/jobs/restyle")
+async def restyle(payload: dict = Body(...), user: sqlite3.Row = Depends(auth.current_user)):
+    """Burn several clips again in one caption style, from their stored words.
+    Free; each goes through the same path as a single re-render."""
+    style = payload.get("style")
+    if style not in caption_styles.KEYS:
+        raise HTTPException(status_code=400, detail="unknown caption style")
+    ids = payload.get("job_ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 500 \
+            or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(status_code=400, detail="pick between 1 and 500 clips")
+    queued, skipped = [], []
+    todo = list(dict.fromkeys(ids))
+    for n, job_id in enumerate(todo):
+        try:
+            await recaption(job_id, {"style": style}, user)
+            queued.append(job_id)
+        except HTTPException as exc:
+            d = exc.detail
+            reason = d.get("error") if isinstance(d, dict) else str(d)
+            skipped.append({"job_id": job_id, "reason": reason})
+            if exc.status_code == 502:
+                # n8n refused or is unreachable: every other clip would wait
+                # out the same timeout and fail the same way. They are untouched.
+                skipped += [{"job_id": j, "reason": reason} for j in todo[n + 1:]]
+                break
+    return {"queued": queued, "skipped": skipped}
 
 
 # ------------------------------------------------- pipeline callbacks (n8n only)
@@ -914,6 +997,38 @@ async def burn_job(job_id: str, payload: dict = Body(...)):
     if not isinstance(ass_text, str) or "[Events]" not in ass_text:
         raise HTTPException(status_code=400,
                             detail="body needs an 'ass' string containing an [Events] section")
+    # A long reel's first pass is only here for Whisper's words: the cut is
+    # decided from them and made first, and the captions come on a second pass.
+    if row["longreel_id"]:
+        lr_row = longreel.get(row["longreel_id"])
+        if lr_row is not None and lr_row["status"] == "transcribing":
+            try:
+                words = _clean_words(payload.get("words"))
+            except ValueError as exc:
+                print(f"[burn] {job_id}: long reel with no usable words ({exc})", flush=True)
+                words = []
+            lr_fields: dict[str, Any] = {
+                "status": "editing",
+                "words": json.dumps(words, ensure_ascii=False) if words else None}
+            lang = payload.get("language")
+            if isinstance(lang, str) and lang.strip():
+                lr_fields["language"] = lang.strip()[:40]
+            _set(job_id, **lr_fields)
+            longreel.words_arrived(row["longreel_id"])
+            return {"job_id": job_id, "status": "editing"}
+        # Anything else is a reel that was stopped while Whisper was listening.
+        # Its clip still points at the small uncut run; captioning that would put
+        # a 360px draft into Clips as if it were the result.
+        if longreel.is_proxy(row["src_path"]) or (
+                lr_row is not None and lr_row["status"] == "cancelled"
+                and row["status"] != "done"):
+            # Stopped mid-prepare, the row can have been put back to "queued"
+            # after the cancel; this callback is the last chance to say failed.
+            if row["status"] != "failed":
+                _set(job_id, status="failed", error="cancelled")
+            raise HTTPException(status_code=409,
+                                detail="this long reel was stopped; there is nothing to caption")
+
     if not Path(row["src_path"] or "").exists():
         raise HTTPException(status_code=410, detail="source clip has been purged")
 
@@ -2114,6 +2229,284 @@ async def retry_batch(batch_id: str, workspace_id: str = "",
         generate.enqueue(r["id"])
     print(f"[batch] {batch_id} retrying {len(rows)} pair(s)", flush=True)
     return {"retrying": len(rows)}
+
+
+# ------------------------------------------------------------------ long reels
+#
+# Several clips cut and joined into one — see longreel.py for how. Two ways in:
+# generate the clips from one photo and a script (mode "generate"), or combine
+# clips that already exist (mode "combine"). Either way the result is one
+# ordinary clip in the list.
+
+
+def _longreel_for_user(lr_id: str, user: sqlite3.Row) -> sqlite3.Row:
+    row = store.row_for_user("longreels", lr_id, user)
+    if row is None:
+        raise HTTPException(status_code=404, detail="no such long reel")
+    return row
+
+
+def _longreel_editor(payload: dict, user: sqlite3.Row) -> str:
+    editor = str(payload.get("editor") or "rules")
+    if editor not in longreel.EDITORS:
+        raise HTTPException(status_code=400, detail="editor must be rules or gemini")
+    if editor == "gemini":
+        # Gemini runs in the user's own Google project, like every other model.
+        _require_google(user)
+    return editor
+
+
+def _ai_estimate(editor: str) -> float:
+    if editor != "gemini":
+        return 0.0
+    import editor_ai
+    return editor_ai.EST_COST_USD
+
+
+def _combinable(user: sqlite3.Row, ws: str, ids: list[str]) -> list[dict[str, Any]]:
+    """The clips, in order, or the first reason one of them cannot be used."""
+    if not (longreel.MIN_PARTS <= len(ids) <= longreel.MAX_PARTS):
+        raise HTTPException(status_code=400, detail=(
+            f"pick between {longreel.MIN_PARTS} and {longreel.MAX_PARTS} clips"))
+    parts, total = [], 0.0
+    for i, jid in enumerate(ids):
+        row = store.job_for_user(jid, user) if JOB_ID_RE.match(str(jid)) else None
+        if row is None or row["workspace_id"] != ws:
+            raise HTTPException(status_code=404, detail=f"clip {i + 1} is not in this workspace")
+        if row["status"] != "done":
+            raise HTTPException(status_code=400, detail={
+                "error": f"clip {i + 1} ({row['filename']}) is not finished",
+                "hint": "Only finished clips can go into a long reel."})
+        if not (row["src_path"] and Path(row["src_path"]).exists()):
+            raise HTTPException(status_code=410, detail={
+                "error": f"clip {i + 1}'s original file is gone",
+                "hint": f"Sources are kept for {RETENTION_HOURS:.0f} hours."})
+        total += float(row["duration"] or 0)
+        parts.append({"id": jid, "text": longreel.spoken_line(jid)})
+    if total > longreel.MAX_TOTAL_SECONDS + 1:
+        raise HTTPException(status_code=400, detail={
+            "error": f"these clips add up to {total:.0f}s",
+            "hint": f"A long reel can be at most {longreel.MAX_TOTAL_SECONDS:.0f}s."})
+    return parts
+
+
+@app.post("/api/longreels/split")
+async def split_longreel_script(payload: dict = Body(...),
+                                user: sqlite3.Row = Depends(auth.current_user)):
+    try:
+        max_chars = int(payload.get("max_chars") or 130)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="max_chars must be a number")
+    segments = longreel.split_script(str(payload.get("text") or "")[:20000], max_chars)
+    return {"segments": segments,
+            "max_chars": max(40, min(max_chars, longreel.MAX_SEGMENT_CHARS))}
+
+
+@app.get("/api/longreels")
+async def list_longreels(workspace_id: str = "", limit: int = 10, offset: int = 0,
+                         user: sqlite3.Row = Depends(auth.current_user)):
+    ws = _resolve_ws(user, workspace_id or None)
+    return {**longreel.list_for(ws, limit, offset), "workspace_id": ws,
+            "ai_est_usd": _ai_estimate("gemini"),
+            "limits": {"min_parts": longreel.MIN_PARTS, "max_parts": longreel.MAX_PARTS,
+                       "max_seconds": longreel.MAX_TOTAL_SECONDS,
+                       "max_chars": longreel.MAX_SEGMENT_CHARS}}
+
+
+@app.get("/api/longreels/clips")
+async def longreel_clips(ids: str = "", user: sqlite3.Row = Depends(auth.current_user)):
+    """What the combine dialog shows for each picked clip, spoken line included."""
+    out = []
+    for jid in _parse_ids(ids)[:longreel.MAX_PARTS * 2]:
+        row = store.job_for_user(jid, user)
+        if row is None:
+            continue
+        out.append({"id": jid, "filename": row["filename"], "status": row["status"],
+                    "created_at": row["created_at"],
+                    "duration": row["duration"], "has_poster": bool(row["poster_path"]),
+                    "has_source": bool(row["src_path"] and Path(row["src_path"]).exists()),
+                    "line": longreel.spoken_line(jid)})
+    return {"clips": out}
+
+
+@app.post("/api/longreels")
+async def create_longreel(payload: dict = Body(...),
+                          user: sqlite3.Row = Depends(auth.current_user)):
+    ws = _resolve_ws(user, payload.get("workspace_id") or None)
+    mode = str(payload.get("mode") or "")
+    editor = _longreel_editor(payload, user)
+    options = longreel.clean_options(payload.get("options"))
+
+    if mode == "combine":
+        raw_ids = payload.get("job_ids")
+        if not isinstance(raw_ids, list):
+            raise HTTPException(status_code=400, detail="job_ids must be a list")
+        parts = _combinable(user, ws, [str(x) for x in raw_ids])
+        title = (str(payload.get("title") or "").strip()
+                 or longreel._title(parts[0]["text"], f"{len(parts)} clips"))
+        lr_id = longreel.create(user_id=user["id"], workspace_id=ws, kind="combine",
+                                parts=parts, editor=editor, options=options, title=title,
+                                status="queued", est_cost_usd=_ai_estimate(editor))
+        longreel.enqueue(lr_id)
+        print(f"[longreel] {lr_id}: combine {len(parts)} clip(s) in {ws} "
+              f"({editor}) for {user['email']}", flush=True)
+        return {"id": lr_id, "status": "queued"}
+
+    if mode != "generate":
+        raise HTTPException(status_code=400, detail="mode must be generate or combine")
+
+    _require_google(user)
+    m = _pick_model(payload)
+    if not m["supports_image"]:
+        raise HTTPException(status_code=400, detail={
+            "error": f"{m['label']} cannot take a reference photo",
+            "hint": "A long reel keeps one person in every clip, so it needs a model "
+                    "that starts from a photo."})
+    # The clips are never captioned one by one: only the finished reel is. The
+    # reel is cut at 720x1280, so the clips are made to match: a 16:9 clip would
+    # be letterboxed and 1080p would be paid for and thrown away. Speech is the
+    # whole point of the format, so audio is not optional.
+    opts = _generation_options({
+        **payload, "auto_caption": False, "aspect_ratio": "9:16", "generate_audio": True,
+        "resolution": "720p" if "720p" in m["resolutions"] else payload.get("resolution"),
+    }, m)
+
+    photo_id = str(payload.get("photo_id") or "")
+    if not photo_id or store.row_for_user("library_assets", photo_id, user) is None:
+        raise HTTPException(status_code=404, detail="choose the photo of the person speaking")
+
+    raw_segments = payload.get("segments")
+    if not isinstance(raw_segments, list):
+        raise HTTPException(status_code=400, detail="segments must be a list of lines")
+    segments = [" ".join(str(x).split()) for x in raw_segments]
+    segments = [x for x in segments if x]
+    if not (longreel.MIN_PARTS <= len(segments) <= longreel.MAX_PARTS):
+        raise HTTPException(status_code=400, detail=(
+            f"a long reel needs between {longreel.MIN_PARTS} and {longreel.MAX_PARTS} lines"))
+    too_long = [i + 1 for i, x in enumerate(segments) if len(x) > longreel.MAX_SEGMENT_CHARS]
+    if too_long:
+        raise HTTPException(status_code=400, detail={
+            "error": f"line {too_long[0]} is too long for one clip",
+            "hint": "Split it, or lower the characters-per-clip and split again."})
+    if len(segments) * opts["duration"] > longreel.MAX_TOTAL_SECONDS:
+        raise HTTPException(status_code=400, detail={
+            "error": f"{len(segments)} clips of {opts['duration']}s is too long",
+            "hint": f"A long reel can be at most {longreel.MAX_TOTAL_SECONDS:.0f}s."})
+
+    template, source = prompts.resolve(user["id"], ws)
+    try:
+        prompts.validate(template)
+    except prompts.TemplateError as exc:
+        raise HTTPException(status_code=400, detail={
+            "error": str(exc),
+            "hint": ("This workspace has its own template — fix it in Create → Batch."
+                     if source == prompts.WORKSPACE else "Settings → Prompt template.")})
+
+    lr_id = store.new_id()
+    now = time.time()
+    cost = store.estimate_cost(m, opts["duration"], opts["audio"])
+    rows, parts = [], []
+    for text in segments:
+        gen_id = store.new_id()
+        parts.append({"id": gen_id, "text": text})
+        rows.append((gen_id, lr_id, ws, user["id"], m["id"], prompts.render(template, text),
+                     opts["negative_prompt"], None, photo_id, opts["aspect"],
+                     opts["duration"], opts["resolution"], 1 if opts["audio"] else 0,
+                     opts["person_generation"], 0, cost, now, now))
+    title = (str(payload.get("title") or "").strip()
+             or longreel._title(segments[0], f"{len(segments)} clips"))
+    # No await between these two writes, so nothing can observe one without the other.
+    longreel.create(lr_id=lr_id, user_id=user["id"], workspace_id=ws, kind="generate",
+                    parts=parts, editor=editor, options=options, title=title,
+                    status="waiting",
+                    est_cost_usd=round(cost * len(rows) + _ai_estimate(editor), 2))
+    conn = store.db()
+    with conn:
+        conn.executemany(
+            """
+            INSERT INTO generations (id, batch_id, workspace_id, user_id, model_id,
+                prompt_text, negative_prompt, text_id, asset_id, aspect_ratio,
+                duration_seconds, resolution, generate_audio, person_generation,
+                auto_caption, status, est_cost_usd, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', ?,?,?)
+            """, rows)
+    for r in rows:
+        generate.enqueue(r[0])
+    print(f"[longreel] {lr_id}: generating {len(rows)} clip(s) in {ws} ({editor}) "
+          f"for {user['email']}", flush=True)
+    return {"id": lr_id, "status": "waiting", "count": len(rows),
+            "est_cost_usd": round(cost * len(rows) + _ai_estimate(editor), 2)}
+
+
+@app.get("/api/longreels/{lr_id}")
+async def get_longreel(lr_id: str, user: sqlite3.Row = Depends(auth.current_user)):
+    return longreel.as_json(_longreel_for_user(lr_id, user))
+
+
+@app.post("/api/longreels/{lr_id}/retry")
+async def retry_longreel(lr_id: str, user: sqlite3.Row = Depends(auth.current_user)):
+    row = _longreel_for_user(lr_id, user)
+    try:
+        result = longreel.retry(row)
+    except longreel.LongReelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    for gen_id in result["retrying_clips"]:
+        generate.enqueue(gen_id)
+    return {"ok": True, **result}
+
+
+@app.post("/api/longreels/{lr_id}/parts/{gen_id}")
+async def rewrite_longreel_part(lr_id: str, gen_id: str, payload: dict = Body(...),
+                                user: sqlite3.Row = Depends(auth.current_user)):
+    """Rewrite the line of one failed clip and make only that clip again."""
+    row = _longreel_for_user(lr_id, user)
+    try:
+        longreel.rewrite_part(
+            row, gen_id, payload.get("text"),
+            lambda t: prompts.render(prompts.resolve(user["id"], row["workspace_id"])[0], t))
+    except (longreel.LongReelError, prompts.TemplateError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    generate.enqueue(gen_id)
+    return {"ok": True}
+
+
+@app.post("/api/longreels/{lr_id}/reassemble")
+async def reassemble_longreel(lr_id: str, payload: dict = Body(default={}),
+                              user: sqlite3.Row = Depends(auth.current_user)):
+    """Cut the same clips again — another editor, other options — as a new clip.
+    The first one stays, so the two can be compared side by side."""
+    row = _longreel_for_user(lr_id, user)
+    editor = _longreel_editor({"editor": payload.get("editor") or row["editor"]}, user)
+    options = longreel.clean_options(payload.get("options") or json.loads(row["options"] or "{}"))
+    parts = json.loads(row["parts"] or "[]")
+    checked = _combinable(user, row["workspace_id"], [p["id"] for p in parts])
+    for p, c in zip(parts, checked):
+        c["text"] = p.get("text") or c["text"]
+    label = "Gemini" if editor == "gemini" else "free cut"
+    new_id = longreel.create(user_id=user["id"], workspace_id=row["workspace_id"],
+                             kind="combine", parts=checked, editor=editor, options=options,
+                             title=f"{row['title'][:90]} ({label})", status="queued",
+                             est_cost_usd=_ai_estimate(editor), source_id=row["id"])
+    longreel.enqueue(new_id)
+    return {"id": new_id, "status": "queued"}
+
+
+@app.post("/api/longreels/{lr_id}/cancel")
+async def cancel_longreel(lr_id: str, user: sqlite3.Row = Depends(auth.current_user)):
+    row = _longreel_for_user(lr_id, user)
+    return {"cancelled_clips": longreel.cancel(row)}
+
+
+@app.delete("/api/longreels/{lr_id}")
+async def delete_longreel(lr_id: str, user: sqlite3.Row = Depends(auth.current_user)):
+    """The reel's record goes. Its finished clip, if there is one, is an ordinary
+    clip and stays until it is removed from Clips."""
+    row = _longreel_for_user(lr_id, user)
+    if row["status"] in longreel.ACTIVE or row["status"] == "needs_attention":
+        longreel.cancel(row)
+    store.db().execute("DELETE FROM longreels WHERE id = ?", (lr_id,))
+    store.db().commit()
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------------- admin

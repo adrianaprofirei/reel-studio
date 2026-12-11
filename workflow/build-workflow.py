@@ -154,9 +154,10 @@ nodes = [
         "typeVersion": 2,
         "position": [280, 300],
         "onError": "continueErrorOutput",
-        "notes": "All styling lives here — font size, the 3/4 margin, colours,\n"
-                 "words per group. Edit the STYLE block at the top; no rebuild\n"
-                 "of the container is needed.",
+        "notes": "All styling lives here: the caption styles (PRESETS), each\n"
+                 "with its font, size, colours and rhythm. The app sends the\n"
+                 "clip's style as `style`; unknown or none renders classic.\n"
+                 "A new font must also be installed in the captions-api image.",
     },
     {
         "parameters": {
