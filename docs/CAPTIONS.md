@@ -1,7 +1,7 @@
 # Captions
 
-Everything about how captions look lives in **one place**: the `STYLE` block at
-the top of `workflow/ass-generator.js`, which is the body of the `Build
+Everything about how captions look lives in **one place**: the `BASE` and
+`PRESETS` blocks at the top of `workflow/ass-generator.js`, which is the body of the `Build
 Captions` Code node. Edit it in the n8n editor and the next clip picks it up —
 no rebuild, no restart, no deploy.
 
@@ -11,7 +11,47 @@ no rebuild, no restart, no deploy.
 
 ---
 
-## The style block
+## Ten styles
+
+| Key | Name | Look | Font |
+|---|---|---|---|
+| `classic` | Classic | Bold caps, the spoken word in amber | Montserrat ExtraBold |
+| `box` | Highlight box | The spoken word on a violet box | Montserrat ExtraBold |
+| `punch` | One word | One big word at a time, slammed in | Montserrat Black |
+| `karaoke` | Karaoke | Words fill with green as they are said | Montserrat ExtraBold |
+| `clean` | Clean | Calm sentence case with a soft shadow | Poppins SemiBold |
+| `subtitle` | Subtitle bar | White on a dark bar, like film subtitles | Poppins SemiBold |
+| `neon` | Neon | Tall glowing letters, the spoken word in pink | Bebas Neue |
+| `comic` | Comic | Yellow comic lettering that bounces in | Bangers |
+| `serif` | Elegant | Italic serif, the spoken word in gold | Playfair Display SemiBold Italic |
+| `reveal` | Build-up | Words appear one by one as they are said | Anton |
+
+`BASE` holds the classic values below, and each preset lists only what it
+changes. The app sends a style key with every job: a workspace has a default,
+and selected clips can be restyled in one go. An unknown key falls back to
+classic, and so do `__proto__` and its friends, because presets are looked up
+with `hasOwnProperty`. The workflow's output names the style it actually used.
+
+What libass makes possible here: the box is a second layer drawn with
+`BorderStyle 3`; karaoke uses `\kf`, which fills each word from
+`SecondaryColour` to `PrimaryColour` while it is said; the neon glow is `\blur`,
+which with an outline blurs only the outline.
+
+**Fitting the line.** libass scales a face so that its Windows ascent plus
+descent equal the font size, not its em. Each preset therefore carries its
+font's character width per *font-size* unit, and words are measured letter by
+letter (an M is wider than an i), so a group that would run off the frame is
+scaled down rather than cut.
+
+To add a style: add the preset, add its key, name and blurb to
+`app/caption_styles.py`, put a new font in `fonts/` and in the Dockerfile's
+check, run `workflow/build-previews.sh`, and run both suites. `test-units.py`
+checks that the app's keys and the generator's presets agree and that every
+preview exists.
+
+## The classic values
+
+`BASE` is the classic style, and every preset starts from it.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -45,6 +85,8 @@ than off the edge of the frame.
 
 ## Common tweaks
 
+Change `BASE` to move every style at once, or one preset to move only that look.
+
 | Want | Change |
 |---|---|
 | Bigger / smaller text | `fontSizePct` |
@@ -63,8 +105,9 @@ again, so restyling a back catalogue costs render time and no API calls.
 
 ```bash
 docker run --rm -v "$PWD:/w" -w /w --entrypoint node \
-  docker.n8n.io/n8nio/n8n:2.31.7 workflow/test-ass.js    # 36 checks
+  docker.n8n.io/n8nio/n8n:2.31.7 workflow/test-ass.js    # 52 checks
 python3 workflow/build-workflow.py                       # re-embeds it in the JSON
+workflow/build-previews.sh                               # a preset changed: redraw the previews
 docker cp workflow/reel-captions.json n8n:/tmp/w.json
 docker exec n8n n8n import:workflow --input=/tmp/w.json
 # re-activate: import deactivates the workflow
@@ -74,11 +117,14 @@ docker exec n8n n8n import:workflow --input=/tmp/w.json
 so what runs in n8n is exactly the file the test suite exercised. There is no
 second copy to drift.
 
-The 36 checks cover timing (no overlaps, no flashes, no negative durations),
+The 52 checks cover timing (no overlaps, no flashes, no negative durations),
 grouping against the word and character limits, pause and bridge behaviour, ASS
 escaping of braces and backslashes, geometry at two resolutions, the uppercase
 and highlight transforms, and the fallbacks — segments-only responses, empty
-transcripts, missing dimensions.
+transcripts, missing dimensions. Every style is checked the same way, plus its
+own tricks (karaoke's `\\kf` timing, the box layer, the neon blur), and classic
+must match `classic-golden.ass`, written by the generator before styles existed,
+byte for byte.
 
 ---
 

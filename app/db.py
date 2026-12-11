@@ -61,6 +61,12 @@ JOB_COLUMNS = {
     "render_seconds": "REAL",
     "out_bytes": "INTEGER",
     "downloaded_at": "REAL",
+    # Set on the one clip a long reel produces (see longreel.py). The clip is an
+    # ordinary job in every other respect.
+    "longreel_id": "TEXT",
+    # The look its captions are burned in (caption_styles.py). NULL = classic,
+    # which is what every clip made before styles existed has.
+    "caption_style": "TEXT",
     "created_at": "REAL NOT NULL",
     "updated_at": "REAL NOT NULL",
 }
@@ -93,6 +99,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     name        TEXT NOT NULL,
     kind        TEXT NOT NULL DEFAULT 'custom',    -- vestigial; every workspace is equal now
     owner_id    TEXT NOT NULL,
+    caption_style TEXT,                             -- new clips' style; NULL = classic
     created_at  REAL NOT NULL,
     created_by  TEXT
 );
@@ -225,6 +232,34 @@ CREATE INDEX IF NOT EXISTS gens_ws ON generations (workspace_id, created_at DESC
 CREATE INDEX IF NOT EXISTS gens_status ON generations (status);
 """
 
+# Long reels: several clips cut and joined into one. See longreel.py. Rows are
+# small (the clip list, the options, the cut list) and go with the 72h purge.
+LONGREEL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS longreels (
+    id            TEXT PRIMARY KEY,
+    workspace_id  TEXT NOT NULL,
+    user_id       TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    kind          TEXT NOT NULL,             -- generate | combine
+    parts         TEXT NOT NULL,             -- JSON [{id, text}], in order
+    editor        TEXT NOT NULL DEFAULT 'rules',
+    options       TEXT NOT NULL DEFAULT '{}',
+    status        TEXT NOT NULL,
+    job_id        TEXT,                      -- the output clip
+    timeline      TEXT,                      -- JSON, what each clip measured
+    edl           TEXT,                      -- JSON, the cuts that were made
+    notes         TEXT,                      -- JSON list of sentences
+    ai_cost_usd   REAL,
+    est_cost_usd  REAL,
+    error         TEXT,
+    source_id     TEXT,                      -- the reel this one re-cuts
+    created_at    REAL NOT NULL,
+    updated_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lr_ws ON longreels (workspace_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS lr_status ON longreels (status);
+"""
+
 # Added after those tables shipped. CREATE TABLE IF NOT EXISTS leaves an existing
 # table exactly as it is, so new columns have to be asked for by name — see
 # `_add_columns`. Declarations carry no NOT NULL without a DEFAULT, because
@@ -252,7 +287,9 @@ LATER_COLUMNS: dict[str, dict[str, str]] = {
                    "usd_per_image": "REAL NOT NULL DEFAULT 0"},
     # A workspace can carry its own prompt template. NULL means "use mine",
     # which is what every existing workspace means by having no value here.
-    "workspaces": {"prompt_template": "TEXT"},
+    # prompt_template: see prompts.py. caption_style: the style new clips in
+    # the workspace get (caption_styles.py); NULL = classic.
+    "workspaces": {"prompt_template": "TEXT", "caption_style": "TEXT"},
     # How many times a 429 has bounced this one. See images.py.
     "image_gens": {"attempts": "INTEGER NOT NULL DEFAULT 0"},
 }
@@ -340,6 +377,7 @@ def init() -> sqlite3.Connection:
     # predates NOT NULL on owner_id) is simply left as it is and then migrated.
     conn.executescript(SCHEMA)
     conn.executescript(IMAGE_SCHEMA)
+    conn.executescript(LONGREEL_SCHEMA)
     _migrate_to_owned(conn)
 
     # CREATE TABLE IF NOT EXISTS leaves an older google_accounts alone, so a box
@@ -397,7 +435,7 @@ def visible_workspace_ids(user: sqlite3.Row) -> list[str]:
 
 
 BUSY_STATUSES = ("uploading", "preparing", "queued", "transcribing",
-                 "queued_render", "rendering")
+                 "queued_render", "rendering", "combining", "editing")
 
 
 def list_workspaces(user: sqlite3.Row) -> list[dict[str, Any]]:
@@ -442,7 +480,8 @@ def job_for_user(job_id: str, user: sqlite3.Row) -> sqlite3.Row | None:
 def row_for_user(table: str, row_id: str, user: sqlite3.Row) -> sqlite3.Row | None:
     """The same ownership join for anything else keyed by workspace. `table` is
     never user input — it is only ever called with a literal from this module."""
-    assert table in ("library_assets", "library_texts", "generations", "image_gens")
+    assert table in ("library_assets", "library_texts", "generations", "image_gens",
+                     "longreels")
     return db().execute(
         f"SELECT t.* FROM {table} t JOIN workspaces w ON w.id = t.workspace_id "
         f"WHERE t.id = ? AND w.owner_id = ?", (row_id, user["id"])).fetchone()

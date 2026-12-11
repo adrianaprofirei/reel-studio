@@ -7,12 +7,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fontconfig \
     && rm -rf /var/lib/apt/lists/*
 
-# Static ExtraBold face, not the Google variable font. libass renders a
-# variable font at its default instance (wght=400), which would silently give
-# us Regular weight instead of ExtraBold.
-COPY fonts/Montserrat-ExtraBold.ttf /usr/share/fonts/truetype/montserrat/
+# The caption styles' fonts — static faces, not Google's variable fonts:
+# libass renders a variable font at its default instance (wght=400), which
+# would silently give Regular instead of the weight a style asks for. libass
+# also swaps a family it cannot find for a fallback without an error, so the
+# build stops here instead if any family workflow/ass-generator.js names is
+# missing. See fonts/README.md.
+COPY fonts/*.ttf /usr/share/fonts/truetype/captions/
 RUN fc-cache -f > /dev/null \
-    && fc-list : family style | grep -i montserrat
+    && for f in "Montserrat ExtraBold" "Montserrat Black" "Poppins SemiBold" \
+                "Bebas Neue" "Bangers" "Playfair Display SemiBold" "Anton"; do \
+         fc-list : family | tr ',' '\n' | grep -qx "$f" \
+           || { echo "caption font missing: $f"; exit 1; }; \
+       done
 
 RUN pip install --no-cache-dir \
         fastapi==0.115.6 \
@@ -29,7 +36,7 @@ COPY app/ /app/
 
 ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
-    FONTS_DIR=/usr/share/fonts/truetype/montserrat
+    FONTS_DIR=/usr/share/fonts/truetype/captions
 
 EXPOSE 8080
 

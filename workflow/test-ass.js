@@ -37,6 +37,15 @@ function rerun(width, height, editedWords) {
              { words: editedWords });
 }
 
+// A re-render in a given style, as the sidecar sends it when a clip's caption
+// style is changed: the stored words and the new style, no Whisper.
+function rerun1(editedWords, style) {
+  const body = { job_id: 'a1b2c3d4e5f60718', filename: 'clip.mp4',
+                 width: 1080, height: 1920, words: editedWords, style };
+  return run(1080, 1920, { headers: {}, params: {}, query: {}, body },
+             { words: editedWords, style });
+}
+
 // ------------------------------------------------------------------ assertions
 
 let failures = 0;
@@ -170,6 +179,97 @@ try {
   check('throws when every edited word is blank',
     /edited transcript/.test(e.message), e.message);
 }
+
+console.log('\n=== caption styles ===');
+
+// Every clip made before styles existed was rendered by the generator that
+// wrote classic-golden.ass. Classic is still the default, and a re-render of
+// an old clip must not change how it looks.
+check('classic is byte-identical to the captions made before styles existed',
+  out.ass === fs.readFileSync('workflow/classic-golden.ass', 'utf8'));
+check('a clip with no style is classic', out.style === 'classic');
+check('an unknown style falls back to classic',
+  ['nope', 42, null, '__proto__', 'constructor', 'toString'].every((s) => {
+    const r = run(1080, 1920, { words }, { style: s });
+    return r.style === 'classic' && r.ass === out.ass;
+  }));
+
+const SRC = fs.readFileSync('workflow/ass-generator.js', 'utf8');
+const presetsAt = SRC.indexOf('const PRESETS = {');
+const presetBlock = SRC.slice(presetsAt, SRC.indexOf('\n};', presetsAt));
+const STYLES = [...presetBlock.matchAll(/^  (\w+): \{/gm)].map((m) => m[1]);
+check('ten styles to choose from', STYLES.length === 10, STYLES.join(','));
+
+// The fonts the captions-api image installs (Dockerfile). A family libass
+// cannot find is silently replaced by a fallback, so this is checked here.
+const INSTALLED = ['Montserrat ExtraBold', 'Montserrat Black', 'Poppins SemiBold',
+  'Bebas Neue', 'Bangers', 'Playfair Display SemiBold', 'Anton'];
+
+const parseFull = (ass) => ass.split('\n').filter((l) => l.startsWith('Dialogue:')).map((line) => {
+  const f = line.slice('Dialogue: '.length).split(',');
+  const toSec = (t) => { const [h, m, s] = t.split(':'); return Number(h) * 3600 + Number(m) * 60 + Number(s); };
+  return { layer: Number(f[0]), start: toSec(f[1]), end: toSec(f[2]), style: f[3], text: f.slice(9).join(',') };
+});
+const plain = (t) => t.replace(/\{[^}]*\}/g, '');
+const styleLine = (ass, name) => (ass.match(new RegExp(`^Style: ${name},([^,]+),(\\d+),`, 'm')) || []);
+
+for (const key of STYLES) {
+  const r = run(1080, 1920, { words }, { style: key });
+  const all = parseFull(r.ass);
+  const ev = all.filter((e) => e.layer === 0);
+  const [, font, size] = styleLine(r.ass, 'Reel');
+  const bad = [];
+  if (r.style !== key) bad.push(`reported ${r.style}`);
+  if (!INSTALLED.includes(font)) bad.push(`font ${font} is not installed`);
+  if (!ev.length) bad.push('no captions');
+  if (r.caption_count !== ev.length) bad.push(`caption_count ${r.caption_count} vs ${ev.length}`);
+  if (!ev.every((e) => e.start >= 0 && e.start < e.end)) bad.push('a line ends before it starts');
+  if (!ev.every((e, i) => i === 0 || ev[i - 1].end <= e.start + 1e-6)) bad.push('lines overlap');
+  const shown = plain(ev.map((e) => e.text).join(' ')).toUpperCase();
+  const missing = SPEECH.filter(([w]) => !shown.includes(w.toUpperCase()));
+  if (missing.length) bad.push(`missing ${missing.map(([w]) => w).join(',')}`);
+  if (rerun1(r.words, key).ass !== r.ass) bad.push('re-render differs from the first pass');
+  const [, , small] = styleLine(run(720, 1280, { words }, { style: key }).ass, 'Reel');
+  if (Math.abs(Number(small) - Number(size) * 720 / 1080) > 1) bad.push(`size ${small} at 720 vs ${size} at 1080`);
+
+  if (key === 'box') {
+    const top = all.filter((e) => e.layer === 1);
+    if (top.length !== ev.length) bad.push(`${top.length} box lines for ${ev.length} captions`);
+    if (!top.every((e, i) => e.start === ev[i].start && e.end === ev[i].end && e.style === 'ReelBox'))
+      bad.push('a box line is not aligned with its caption');
+    if (!top.every((e) => (e.text.match(/\\alpha&H00&/g) || []).length === 1))
+      bad.push('a box line does not light exactly one word');
+  }
+  if (key === 'karaoke') {
+    for (const e of ev) {
+      const kf = [...e.text.matchAll(/\\kf(\d+)/g)].map((m) => Number(m[1]));
+      if (kf.length !== plain(e.text).trim().split(/\s+/).length) bad.push('a word without its sweep');
+      if (kf.reduce((a, b) => a + b, 0) > Math.round((e.end - e.start) * 100) + 1) bad.push('sweep outlasts its line');
+    }
+  }
+  if (key === 'reveal' && !ev.every((e) => (e.text.match(/\\t\(0,\d+,\\alpha&H00&\)/g) || []).length === 1))
+    bad.push('a line does not bring in exactly one word');
+  if (key === 'punch' && !ev.every((e) => plain(e.text).trim().split(/\s+/).length <= 2))
+    bad.push('more than two words at once');
+  if (['clean', 'subtitle'].includes(key) && ev.some((e) => /\\1c/.test(e.text)))
+    bad.push('colours a word in a plain style');
+  if (key === 'neon' && !ev.every((e) => /\\blur/.test(e.text))) bad.push('a line without the glow');
+  if (key === 'comic') {
+    const tilts = ev.map((e) => Number((e.text.match(/\\frz(-?[\d.]+)/) || [])[1]));
+    if (!tilts.every(Number.isFinite) || !tilts.some((t) => t > 0) || !tilts.some((t) => t < 0))
+      bad.push('tilt does not alternate');
+  }
+  check(`${key}: ${font} ${size}px, ${ev.length} captions`, bad.length === 0, bad.join('; '));
+}
+
+// A single word wider than the frame is scaled to fit; ordinary words are not.
+const huge = run(1080, 1920, { words: [{ word: 'Anticonstitutionnellement', start: 0.1, end: 1.2 }] },
+  { style: 'punch' });
+check('a word too wide for the frame is scaled down to fit',
+  /\\t\(0,\d+,\\fscx([1-9]\d?)\\fscy\1\)/.test(huge.ass));
+check('ordinary words keep full size',
+  parseFull(run(1080, 1920, { words }, { style: 'punch' }).ass)
+    .every((e) => e.text.includes('\\fscx100\\fscy100)')));
 
 console.log('\n--- sample output ---');
 console.log(out.ass.split('\n').slice(0, 12).join('\n'));

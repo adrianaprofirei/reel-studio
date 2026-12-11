@@ -1,0 +1,8 @@
+# The image needs only app/ and the caption font (see the two COPY lines in the
+# Dockerfile). Everything else stays out of the build context: data/ alone is
+# several GB of clips, jobs.db and the Google credentials, and must never be
+# walked, cached by BuildKit or baked into a layer.
+data/
+backups/
+proof/
+*.tar.gz

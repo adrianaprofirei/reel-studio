@@ -9,6 +9,7 @@ inside the image so the imports resolve the same way they do in production:
       captions-api:latest python /w/test-units.py
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -421,6 +422,222 @@ check("says nothing when there is no video",
                                  "content": [{"type": "text", "text": "x"}]}])
       == (None, None))
 check("survives an empty step list", gcloud._video_from_steps([]) == (None, None))
+
+# ─────────────────────────────── long reels ─────────────────────────────────
+
+import longreel as lr   # noqa: E402
+
+print("\n=== long reel: splitting a script into clip-sized lines ===")
+
+script = ("Bonjour à tous ! Aujourd'hui on parle de rencontres après 50 ans. "
+          "C'est un sujet que beaucoup évitent, mais pas nous. "
+          "« Est-ce qu'il est trop tard ? » Non. Jamais.\n\n"
+          "Il y a 3.5 millions de célibataires en France, et la moitié a plus de cinquante ans, "
+          "ce qui veut dire que vous êtes loin d'être seuls, croyez-moi, vraiment très loin.")
+segs = lr.split_script(script, 130)
+check("every line fits a clip", all(len(x) <= 130 for x in segs), str([len(x) for x in segs]))
+check("nothing is lost or reordered",
+      " ".join(" ".join(segs).split()) == " ".join(script.split()), " | ".join(segs))
+check("short sentences share a clip", segs[0].startswith("Bonjour à tous ! Aujourd'hui"), segs[0])
+check("a decimal is not a sentence end",
+      any("3.5 millions" in x for x in segs), " | ".join(segs))
+check("a quoted question stays whole",
+      any("« Est-ce qu'il est trop tard ? »" in x for x in segs), " | ".join(segs))
+long = "mot " * 80
+check("an endless sentence is cut between words",
+      all(len(x) <= 60 and not x.startswith(" ") for x in lr.split_script(long, 60)))
+check("blank in, nothing out", lr.split_script("   \n\n ", 130) == [])
+check("the limit is clamped", all(len(x) <= 400 for x in lr.split_script("a " * 600, 10_000)))
+
+
+print("\n=== long reel: the free editor ===")
+
+def W(text, a, b):
+    return {"text": text, "start": a, "end": b}
+
+timeline = [{"i": 0, "offset": 0.0, "dur": 10.0}, {"i": 1, "offset": 10.0, "dur": 10.0},
+            {"i": 2, "offset": 20.0, "dur": 10.0}]
+segments = lr.segments_of(timeline)
+words = [W("bonjour", 1.50, 1.90), W("à", 1.95, 2.05), W("tous", 2.10, 2.50),
+         # a 2.0s pause inside clip 0
+         W("aujourd'hui", 4.50, 5.10), W("on", 5.15, 5.30), W("parle", 5.35, 5.80),
+         # clip 1: speech from 11.0 to 17.0, no long pause
+         W("de", 11.00, 11.20), W("rencontres", 11.25, 12.00), W("après", 12.05, 12.40),
+         W("cinquante", 12.45, 13.20), W("ans", 16.60, 17.00)]
+# clip 2 has no words at all
+pieces, notes = lr.rules_edl(segments, words, shorten_pauses=True, pause_max=0.55)
+on_grid = all(abs(p["start"] * 24 - round(p["start"] * 24)) < 1e-4 and
+              abs(p["end"] * 24 - round(p["end"] * 24)) < 1e-4 for p in pieces)
+check("every cut is on a frame", on_grid, str(pieces))
+check("pieces stay inside their clip",
+      all(segments[p["seg"]]["start"] <= p["start"] < p["end"] <= segments[p["seg"]]["end"]
+          for p in pieces))
+first = pieces[0]
+check("dead air before the first word is cut",
+      1.25 < first["start"] <= 1.38 + 1e-6, str(first))
+clip0 = [p for p in pieces if p["seg"] == 0]
+check("a long pause is shortened, not kept", len(clip0) == 2, str(clip0))
+check("...and leaves a natural breath",
+      0.2 < (clip0[1]["start"] - clip0[0]["end"]) < 2.0 and
+      (clip0[0]["end"] - 2.5) + (4.5 - clip0[1]["start"]) < 0.4, str(clip0))
+clip1 = [p for p in pieces if p["seg"] == 1]
+check("the pause before 'ans' (3.4s) goes too", len(clip1) == 2, str(clip1))
+check("the last word keeps its tail",
+      clip1[-1]["end"] >= 17.0 + 0.15, str(clip1))
+clip2 = [p for p in pieces if p["seg"] == 2]
+check("a clip with no speech is kept whole",
+      clip2 == [{"seg": 2, "start": 20.0, "end": 30.0}], str(clip2))
+check("...and says so", any("Clip 3" in n for n in notes), str(notes))
+kept_words = lr.remap_words(words, pieces)
+check("no word is lost by the cut", len(kept_words) == len(words),
+      f"{len(kept_words)} of {len(words)}")
+plain, _ = lr.rules_edl(segments, words, shorten_pauses=False)
+check("with pauses kept, one piece per clip", len(plain) == 3, str(plain))
+check("pause_max is respected",
+      len([p for p in lr.rules_edl(segments, words, pause_max=2.5)[0] if p["seg"] == 0]) == 1)
+
+
+print("\n=== long reel: words follow the cut ===")
+
+new = lr.remap_words(words, pieces)
+check("words stay in order", all(a["start"] <= b["start"] for a, b in zip(new, new[1:])))
+total = lr.seconds(pieces)
+check("words stay inside the cut", all(0 <= w["start"] < w["end"] <= total + 1e-6 for w in new),
+      f"total {total}")
+p0 = pieces[0]
+check("the first word lands at its offset into the first piece",
+      abs(new[0]["start"] - (1.50 - p0["start"])) < 1e-3, f"{new[0]} vs {p0}")
+idx = next(i for i, w in enumerate(words) if w["text"] == "aujourd'hui")
+expect = (clip0[0]["end"] - clip0[0]["start"]) + (4.50 - clip0[1]["start"])
+check("a word after a removed pause moves up by exactly the removed time",
+      abs(new[idx]["start"] - expect) < 1e-3, f"{new[idx]['start']} vs {expect}")
+cut_one = [{"seg": 0, "start": 0.0, "end": 1.0}, {"seg": 0, "start": 2.0, "end": 3.0}]
+check("a word whose middle was cut away goes",
+      [w["text"] for w in lr.remap_words([W("a", 0.2, 0.4), W("gone", 1.2, 1.8),
+                                          W("b", 2.2, 2.4)], cut_one)] == ["a", "b"])
+check("zoom alternates when asked",
+      [p["zoom"] for p in lr.assign_zoom([dict(p) for p in pieces], True)][:4] == [False, True, False, True])
+check("and never when not", not any(p["zoom"] for p in lr.assign_zoom([dict(p) for p in pieces], False)))
+
+
+print("\n=== long reel: an AI's cut list is checked, not trusted ===")
+
+good = [{"start": 1.3, "end": 2.65}, {"start": 4.4, "end": 6.0},
+        {"start": 10.8, "end": 13.4}, {"start": 16.5, "end": 17.3}, {"start": 20.0, "end": 30.0}]
+ok = lr.validate_edl(good, segments, words)
+check("a sensible list is accepted", len(ok) == 5, str(ok))
+check("...on the frame grid",
+      all(abs(p["end"] * 24 - round(p["end"] * 24)) < 1e-4 for p in ok))
+inside = [{"start": 1.7, "end": 6.0}, {"start": 10.8, "end": 30.0}]
+fixed = lr.validate_edl(inside, segments, words)
+check("an edge inside a word is moved out to keep the word",
+      fixed[0]["start"] <= 1.45, str(fixed[0]))
+spans = lr.validate_edl([{"start": 8.0, "end": 12.5}, {"start": 0, "end": 8.0},
+                         {"start": 12.0, "end": 30}], segments, words)
+check("ranges across a clip boundary are split at it",
+      all(segments[p["seg"]]["start"] <= p["start"] and p["end"] <= segments[p["seg"]]["end"]
+          for p in spans), str(spans))
+check("overlaps are merged", len([p for p in spans if p["seg"] == 0]) == 1, str(spans))
+throws("an empty answer is refused", lambda: lr.validate_edl([], segments, words), "no ranges")
+throws("garbage is refused", lambda: lr.validate_edl([{"start": "x"}, {"end": 3}], segments, words),
+       "usable")
+throws("keeping almost nothing is refused",
+       lambda: lr.validate_edl([{"start": 1.4, "end": 2.6}], segments, words), "kept only")
+throws("dropping most of the words is refused",
+       lambda: lr.validate_edl([{"start": 0, "end": 3}, {"start": 20, "end": 30}],
+                               segments, words), "dropped")
+out_of_range = lr.validate_edl([{"start": -5, "end": 9e9}], segments, words)
+check("ranges are clamped to the reel",
+      out_of_range[0]["start"] == 0.0 and out_of_range[-1]["end"] == 30.0, str(out_of_range))
+check("options are cleaned",
+      lr.clean_options({"zoom": 0, "pause_max": "99", "captions": 1}) ==
+      {"zoom": False, "shorten_pauses": True, "captions": True, "pause_max": 3.0})
+check("bad option values fall back", lr.clean_options("nope")["pause_max"] == lr.DEFAULT_PAUSE_MAX)
+
+
+print("\n=== long reel: the rows ===")
+
+lr_id = lr.create(user_id=USER, workspace_id=WS, kind="combine",
+                  parts=[{"id": "a" * 16, "text": "x"}, {"id": "b" * 16, "text": "y"}],
+                  editor="nonsense", options={"zoom": False}, title="t", status="queued")
+row = lr.get(lr_id)
+check("an unknown editor becomes the free one", row["editor"] == "rules")
+check("options are stored cleaned", json.loads(row["options"])["zoom"] is False)
+d = lr.as_json(row)
+check("as_json counts the parts", d["parts"] == 2 and d["texts"] == ["x", "y"], str(d))
+listing = lr.list_for(WS)
+check("listed in its workspace", listing["total"] >= 1 and listing["any_active"])
+check("not in another", lr.list_for("ws-nope")["total"] == 0)
+check("its id is recognised as a long reel batch", lr.is_longreel_batch(lr_id))
+check("a plain batch id is not", not lr.is_longreel_batch("f" * 16))
+
+# ─────────────────────── rewrite a refused long-reel line ───────────────────────
+print("\n== rewrite a refused long-reel line ==")
+import time as _t
+_now = _t.time()
+_ids = ["c" * 15 + str(i) for i in range(3)]
+_lines = ["Bonjour à tous.", "Comme disait Brad Pitt, l'amour est simple.", "À demain."]
+_TPL = "A woman speaks to camera. She says: \"{}\" Warm light."
+for _i, (_g, _l) in enumerate(zip(_ids, _lines)):
+    store.db().execute(
+        "INSERT INTO generations (id, batch_id, workspace_id, user_id, model_id, prompt_text, status, "
+        "error, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (_g, "lrw", WS, USER, "veo-3.1-lite", _TPL.format(_l), "failed" if _i == 1 else "done",
+         "the model reported failed: prominent individuals" if _i == 1 else None, _now, _now))
+store.db().commit()
+_lw = lr.create(user_id=USER, workspace_id=WS, kind="generate",
+                parts=[{"id": g, "text": l} for g, l in zip(_ids, _lines)],
+                editor="rules", options={}, title="w", status="needs_attention")
+_j = lr.as_json(lr.get(_lw))
+check("the reel lists the refused clip with its line and reason",
+      [(f["n"], f["text"]) for f in _j["failed_parts"]] == [(2, _lines[1])]
+      and "prominent" in _j["failed_parts"][0]["error"], str(_j.get("failed_parts")))
+_fallback = []
+lr.rewrite_part(lr.get(_lw), _ids[1], "  Comme on dit,   l'amour est simple. ",
+                lambda t: _fallback.append(t) or "x")
+_g1 = store.db().execute("SELECT status, prompt_text, error FROM generations WHERE id=?", (_ids[1],)).fetchone()
+check("the new line replaces the old one inside the clip's own prompt",
+      _g1["prompt_text"] == _TPL.format("Comme on dit, l'amour est simple.") and not _fallback, _g1["prompt_text"])
+check("that clip is queued again, its error cleared", _g1["status"] == "queued" and _g1["error"] is None)
+_r = lr.get(_lw)
+check("the reel keeps the new line and waits for the clip",
+      _r["status"] == "waiting" and json.loads(_r["parts"])[1]["text"] == "Comme on dit, l'amour est simple.")
+check("the other clips are untouched",
+      [x["status"] for x in store.db().execute(
+          f"SELECT status FROM generations WHERE id IN ('{_ids[0]}','{_ids[2]}')")] == ["done", "done"])
+for _label, _args in (("an empty line", (_ids[1], "   ")),
+                      ("a clip that did not fail", (_ids[0], "nouveau")),
+                      ("a clip of another reel", ("d" * 16, "nouveau")),
+                      ("a line too long for one clip", (_ids[1], "x" * (lr.MAX_SEGMENT_CHARS + 1)))):
+    store.db().execute("UPDATE generations SET status='failed' WHERE id=?", (_ids[1],)); store.db().commit()
+    try:
+        lr.rewrite_part(lr.get(_lw), *_args, lambda t: t)
+        check(f"refuses {_label}", False)
+    except lr.LongReelError:
+        check(f"refuses {_label}", True)
+
+# ─────────────────────────────── caption styles ────────────────────────────────
+print("\n== caption styles ==")
+import re as _re
+import caption_styles as cs
+_gen = open("/w/workflow/ass-generator.js", encoding="utf-8").read()
+_at = _gen.index("const PRESETS = {")
+_presets = _re.findall(r"^  (\w+): \{", _gen[_at:_gen.index("\n};", _at)], _re.M)
+check("the app offers exactly the generator's styles", [k for k, _, _ in cs.STYLES] == _presets,
+      f"{[k for k, _, _ in cs.STYLES]} vs {_presets}")
+check("classic is the default and the fallback",
+      cs.DEFAULT == "classic" and cs.clean(None) == "classic" and cs.clean("nope") == "classic"
+      and cs.clean(["box"]) == "classic" and cs.clean("neon") == "neon")
+from pathlib import Path as _P
+_missing = [f"{k}.{e}" for k, _, _ in cs.STYLES for e in ("jpg", "mp4")
+            if not (_P("/w/app/static/styles") / f"{k}.{e}").is_file()]
+check("every style has its preview", not _missing, ", ".join(_missing))
+_l = cs.listing(_P("/w/app/static"))
+check("preview URLs are relative and versioned",
+      all(x["poster"].startswith("static/styles/") and "?v=" in x["video"] and "?v=0" not in x["video"] for x in _l))
+_cols = lambda t: {r["name"] for r in store.db().execute(f"PRAGMA table_info({t})")}
+check("jobs and workspaces carry caption_style",
+      "caption_style" in _cols("jobs") and "caption_style" in _cols("workspaces"))
 
 # ─────────────────────────────────── result ─────────────────────────────────
 

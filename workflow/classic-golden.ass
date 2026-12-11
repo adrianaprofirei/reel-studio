@@ -1,0 +1,39 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Reel,Montserrat ExtraBold,91,&H00FFFFFF,&H000AD6FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,6,2,2,100,100,470,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.20,0:00:00.38,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}SO{\1c&H00FFFFFF} HERE IS
+Dialogue: 0,0:00:00.38,0:00:00.62,Reel,,0,0,0,,SO {\1c&H000AD6FF}HERE{\1c&H00FFFFFF} IS
+Dialogue: 0,0:00:00.62,0:00:00.76,Reel,,0,0,0,,SO HERE {\1c&H000AD6FF}IS{\1c&H00FFFFFF}
+Dialogue: 0,0:00:00.76,0:00:00.90,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}THE{\1c&H00FFFFFF} THING NOBODY
+Dialogue: 0,0:00:00.90,0:00:01.40,Reel,,0,0,0,,THE {\1c&H000AD6FF}THING{\1c&H00FFFFFF} NOBODY
+Dialogue: 0,0:00:01.40,0:00:01.92,Reel,,0,0,0,,THE THING {\1c&H000AD6FF}NOBODY{\1c&H00FFFFFF}
+Dialogue: 0,0:00:01.92,0:00:02.24,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}TELLS{\1c&H00FFFFFF} YOU.
+Dialogue: 0,0:00:02.24,0:00:03.10,Reel,,0,0,0,,TELLS {\1c&H000AD6FF}YOU.{\1c&H00FFFFFF}
+Dialogue: 0,0:00:03.10,0:00:03.24,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}I{\1c&H00FFFFFF} SPENT TWO
+Dialogue: 0,0:00:03.24,0:00:03.58,Reel,,0,0,0,,I {\1c&H000AD6FF}SPENT{\1c&H00FFFFFF} TWO
+Dialogue: 0,0:00:03.58,0:00:03.80,Reel,,0,0,0,,I SPENT {\1c&H000AD6FF}TWO{\1c&H00FFFFFF}
+Dialogue: 0,0:00:03.80,0:00:04.22,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}YEARS{\1c&H00FFFFFF} DOING IT
+Dialogue: 0,0:00:04.22,0:00:04.56,Reel,,0,0,0,,YEARS {\1c&H000AD6FF}DOING{\1c&H00FFFFFF} IT
+Dialogue: 0,0:00:04.56,0:00:04.68,Reel,,0,0,0,,YEARS DOING {\1c&H000AD6FF}IT{\1c&H00FFFFFF}
+Dialogue: 0,0:00:04.68,0:00:05.60,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}WRONG.{\1c&H00FFFFFF}
+Dialogue: 0,0:00:05.60,0:00:05.82,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}AND{\1c&H00FFFFFF} THE FIX
+Dialogue: 0,0:00:05.82,0:00:05.94,Reel,,0,0,0,,AND {\1c&H000AD6FF}THE{\1c&H00FFFFFF} FIX
+Dialogue: 0,0:00:05.94,0:00:06.30,Reel,,0,0,0,,AND THE {\1c&H000AD6FF}FIX{\1c&H00FFFFFF}
+Dialogue: 0,0:00:06.30,0:00:06.60,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}TOOK{\1c&H00FFFFFF} ME ABOUT
+Dialogue: 0,0:00:06.60,0:00:06.74,Reel,,0,0,0,,TOOK {\1c&H000AD6FF}ME{\1c&H00FFFFFF} ABOUT
+Dialogue: 0,0:00:06.74,0:00:07.10,Reel,,0,0,0,,TOOK ME {\1c&H000AD6FF}ABOUT{\1c&H00FFFFFF}
+Dialogue: 0,0:00:07.10,0:00:07.36,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}TEN{\1c&H00FFFFFF} MINUTES.
+Dialogue: 0,0:00:07.36,0:00:08.40,Reel,,0,0,0,,TEN {\1c&H000AD6FF}MINUTES.{\1c&H00FFFFFF}
+Dialogue: 0,0:00:08.40,0:00:08.78,Reel,,0,0,0,,{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}{\1c&H000AD6FF}WATCH{\1c&H00FFFFFF} THIS.
+Dialogue: 0,0:00:08.78,0:00:09.32,Reel,,0,0,0,,WATCH {\1c&H000AD6FF}THIS.{\1c&H00FFFFFF}
