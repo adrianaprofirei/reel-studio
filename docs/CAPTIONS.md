@@ -122,7 +122,7 @@ grouping against the word and character limits, pause and bridge behaviour, ASS
 escaping of braces and backslashes, geometry at two resolutions, the uppercase
 and highlight transforms, and the fallbacks — segments-only responses, empty
 transcripts, missing dimensions. Every style is checked the same way, plus its
-own tricks (karaoke's `\\kf` timing, the box layer, the neon blur), and classic
+own tricks (karaoke's `\kf` timing, the box layer, the neon blur), and classic
 must match `classic-golden.ass`, written by the generator before styles existed,
 byte for byte.
 
